@@ -56,6 +56,8 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 ### Ждут слияния (не повторять)
 
 - **TasksFlow**: `og:image` в PNG вместо SVG — [#17](https://github.com/djdes/TasksFlow/pull/17).
+- **yesbeatru**: цена в микроразметке каталога — число вместо «1 490» / «19,99», плюс `availability`.
+  [#708 в `main`](https://github.com/djdes/yesbeatru/pull/708) и [#709 в `prod`](https://github.com/djdes/yesbeatru/pull/709).
 - **yesbeatru**: зачёркнутая цена и `priceValidUntil` в JSON-LD товара. Открыты [#590 в `main`](https://github.com/djdes/yesbeatru/pull/590) и [#591 в `prod`](https://github.com/djdes/yesbeatru/pull/591).
 
 ### Идеи, ещё не сделанные (бери сверху, вычёркивай)
@@ -112,6 +114,10 @@ Telegram/WhatsApp/VK без превью (так найден TasksFlow #17). З
 контейнера не открылись scanflow.ru, wesetup.ru и yesbeat.ru (len=0), projectsflow.ru — через раз.
 Нужен еженедельный workflow `seo-probe.yml` (curl: код главной, неизвестного пути, robots,
 sitemap, llms.txt, canonical, og:image) с отчётом в summary; рутина читает итог через `actions_list`.
+Сверка микроразметки в HTML-атрибутах, а не только в JSON-LD: `grep -rn 'itemprop="price"'` по шаблонам.
+Если цена идёт через форматтер витрины (`convert`, `number_format`, `toLocaleString`), робот получает «1 490» или
+«19,99», и валидатор отклоняет всю разметку. Так найдены yesbeatru #708/#709. Нужна проверка `is_numeric` в тесте
+(`tests/seo/catalog_offer.php` — образец: настоящий форматтер, без базы).
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
