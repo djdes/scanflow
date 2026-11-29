@@ -6375,3 +6375,21 @@ body.has-bulk-bar #app-main { padding-bottom: 96px; }
 .invoices-unpaid[hidden] { display: none; }
 .invoices-unpaid strong { color: var(--text); font-weight: 700; }
 .invoices-unpaid:hover, .invoices-unpaid.is-active { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Телефон: длинная подпись кнопки переносится, а не уходит за край карточки
+   («Проверить реквизиты по ЕГРЮЛ» в Операциях → Прогноз, «Отправить тестовое сообщение»
+   в Профиле, «Открыть правила автопилота →», «Включить» в Приёме документов при
+   крупном тексте). Короткие кнопки не меняются: перенос нужен только при нехватке места. */
+@media (max-width: 600px) {
+  .operations-panel__head .btn, .channel-card__footer .btn, .settings-link-card .btn, .profile-cta .btn {
+    white-space: normal; max-width: 100%;
+  }
+  .operations-panel__head, .channel-card__footer { flex-wrap: wrap; }
+  .operations-panel__head > small { text-align: left; }
+}
+/* «Сфотографировать» на загрузке: на 320 px (и при крупном тексте) слово не влезало в кнопку
+   и обрезалось («Сфотографирова…»). Меньше отступы, значок встаёт над словом, шрифт
+   ограничен шириной экрана (при обычном тексте 1.25rem меньше 7vw — вид прежний). */
+@media (max-width: 400px) {
+  .btn-large { padding: 20px 12px; gap: 6px 10px; flex-wrap: wrap; font-size: min(1.25rem, 7vw); }
+}
