@@ -382,7 +382,10 @@ export class NomenclatureMapper {
       }
       if (supplierMapping) {
         const onec = await onecNomenclatureRepo.getByGuid(supplierMapping.onec_guid, ownerUserId);
-        if (onec) {
+        const v2 = (await getEngineFlags()).mapping_v2;
+        const rejected = v2 ? await rejectionRepo.guidsFor(ownerUserId, itemNameKey(scannedName)) : new Set<string>();
+        const conflict = onec && v2 ? attrsConflict(extractAttrs(scannedName), extractAttrs(onec.name)) : null;
+        if (onec && !conflict && !rejected.has(onec.guid)) {
           const global = await mappingRepo.getByScannedName(scannedName, ownerUserId);
           return {
             original_name: scannedName,
@@ -523,7 +526,7 @@ export class NomenclatureMapper {
     if (learned) {
       if (learned.onec_guid) {
         const onec = await onecNomenclatureRepo.getByGuid(learned.onec_guid, ownerUserId);
-        if (onec) {
+        if (onec && (learned.confirmed_at || candidateOk(onec.guid, onec.name))) {
           if (v2) void mappingRepo.touchUsage(learned.id, context?.supplierName ?? null).catch(() => {});
           return {
             original_name: scannedName,
@@ -536,10 +539,9 @@ export class NomenclatureMapper {
             pack_unit: learned.pack_unit,
           };
         }
-        // GUID existed in learned mapping but is no longer in onec_nomenclature
-        // (deleted since last sync or catalog not re-synced). Log and fall through
-        // to fuzzy search so we don't propagate a dead GUID to 1C.
-        logger.warn('Learned mapping has onec_guid not found in onec_nomenclature — treating as unresolved', {
+        // Старое автоматическое правило может указывать как на удалённую,
+        // так и на противоречащую товару позицию. Ищем заново в обоих случаях.
+        logger.warn('Learned mapping is missing or conflicts with scanned attributes — searching catalog', {
           scannedName,
           onec_guid: learned.onec_guid,
           mapping_id: learned.id,
@@ -622,7 +624,7 @@ export class NomenclatureMapper {
     // regardless of Fuse/token scoring. Ambiguous keys (null) fall through.
     if (ix.onecExactIndex) {
       const hit = ix.onecExactIndex.get(exactKey(scannedName));
-      if (hit && !(v2 && rejected.has(hit.guid))) {
+      if (hit && candidateOk(hit.guid, hit.name)) {
         logger.info('Mapping via catalog exact name', { scannedName, target: hit.name });
         return {
           original_name: scannedName,
