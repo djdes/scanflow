@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { itemNameKey, extractAttrs, attrsConflict } from '../../src/mapping/nameKey';
+import { itemNameKey, equivalentItemNameKeys, extractAttrs, attrsConflict } from '../../src/mapping/nameKey';
 
 describe('itemNameKey — один ключ на товар, а не на написание', () => {
   it('скобки, пробелы, регистр и запятая в числе не важны', () => {
@@ -66,6 +66,17 @@ describe('extractAttrs', () => {
 describe('attrsConflict', () => {
   const c = (a: string, b: string) => attrsConflict(extractAttrs(a), extractAttrs(b));
 
+  it.each(['зам', 'замороженный', 'замороженная', 'с/м'])('охлаждённый товар не сопоставляется с %s', state => {
+    expect(c('Карбонад свиной охл 2,5кг', `Свиной карбонад ${state}`)).toContain('температура');
+    expect(c(`Свиной карбонад ${state}`, 'Карбонад свиной охлажденный')).toContain('температура');
+  });
+
+  it('карбонад и корейка — разные карточки, даже при одинаковой температуре', () => {
+    expect(c('Карбонад Свиной Мираторг без Кости Охл 2,5кг', 'Корейка свиная ОХЛ')).toContain('вид товара');
+    expect(c('Карбонад свиной охл', 'Свиной Карбонад охлажденный')).toBeNull();
+    expect(c('Свиной Карбонад охл', 'Свиной Карбонад')).toBeNull();
+  });
+
   it('разные объёмы/габариты — конфликт', () => {
     expect(c('Контейнер К-139, 750мл 139х102х86мм', 'Контейнер К-139, 500мл 139х102х56мм')).not.toBeNull();
   });
@@ -112,5 +123,16 @@ describe('attrsConflict', () => {
 
   it('несколько масс: достаточно совпадения одной (нетто 9,6 кг)', () => {
     expect(c('Майонез 67% 10л/9,6кг', 'Майонез 9,6кг')).toBeNull();
+  });
+});
+
+describe('equivalentItemNameKeys', () => {
+  it('находит прежние ключи температурных сокращений без изменения сохранённого ключа', () => {
+    const name = 'Карбонад Свиной Мираторг без Кости Охл 2,5кг';
+    expect(equivalentItemNameKeys(name)).toContain(itemNameKey(name.replace('Охл', 'Охлаждённый')));
+    expect(equivalentItemNameKeys(name)).not.toContain(itemNameKey(name.replace('Охл', 'зам')));
+    expect(equivalentItemNameKeys(name)).not.toContain(itemNameKey(name.replace('2,5кг', '5кг')));
+    expect(equivalentItemNameKeys(name)).not.toContain(itemNameKey(name.replace('Мираторг ', '')));
+    expect(itemNameKey(name)).toContain('охл');
   });
 });
