@@ -51,6 +51,13 @@ describe('automatic product compatibility', () => {
     expect((await new NomenclatureMapper().map(scan, 1)).onec_guid).toBeNull();
   });
 
+  it('prefers the explicitly chilled item over a generic semi-finished card', async () => {
+    vi.mocked(onecNomenclatureRepo.listItems).mockResolvedValue([
+      { guid: 'semi', name: 'Свиной Карбонад пф', full_name: null, unit: 'кг' }, frozen, loin, chilled,
+    ] as never);
+    expect((await new NomenclatureMapper().map(scan, 1)).onec_guid).toBe(chilled.guid);
+  });
+
   it('preserves an explicit human choice even when it overrides automatic guards', async () => {
     vi.mocked(mappingRepo.getConfirmed).mockResolvedValue({ id: 9, onec_guid: loin.guid } as never);
     expect(await checkLlmPick(scan, frozen, 1)).toMatchObject({ kind: 'confirmed', guid: loin.guid });
