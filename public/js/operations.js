@@ -15,6 +15,21 @@ const Operations = {
     return App.formatMoney(Number(value || 0));
   },
 
+  // «2026-10-05» → «05.10.2026», как во всём кабинете. Строку разбираем сами, без
+  // new Date(): дата без времени читается как UTC и западнее Гринвича съехала бы на день.
+  day(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+    return m ? `${m[3]}.${m[2]}.${m[1]}` : String(value || '');
+  },
+
+  // «2026-10» → «Октябрь 2026».
+  month(value) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(value || ''));
+    if (!m) return String(value || '');
+    const names = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+    return `${names[Number(m[2]) - 1] || m[2]} ${m[1]}`;
+  },
+
   async load(force = false) {
     if (this.loading) return;
     if (this.data && !force) { this.render(); return; }
@@ -217,16 +232,16 @@ const Operations = {
         <form onsubmit="Operations.importBankStatement(event)"><input id="operations-bank-file" type="file" accept=".csv,.txt" required><button class="btn btn-primary btn-sm" type="submit">Импортировать и сверить</button></form>
       </article>
       <article class="card operations-panel operations-panel--wide">
-        <div class="operations-panel__head"><div><span class="operations-eyebrow">Платёжный календарь</span><h3>Потребность в деньгах</h3></div><small>${calendar.available_cash == null ? 'Задайте доступный остаток в правилах' : `Доступно ${this.money(calendar.available_cash)}`} · На паузе ${calendar.held.invoices} (${this.money(calendar.held.amount)})</small></div>
+        <div class="operations-panel__head"><div><span class="operations-eyebrow">Платёжный календарь</span><h3>Потребность в деньгах</h3></div><small>${calendar.available_cash == null ? 'Задайте доступный остаток в правилах' : `Доступно ${this.money(calendar.available_cash)}`} · На паузе: ${calendar.held.invoices} на ${this.money(calendar.held.amount)} ₽</small></div>
         <div class="calendar-grid">${calendar.rows.length ? calendar.rows.slice(0, 18).map(day => `<div class="calendar-day ${day.overdue ? 'calendar-day--overdue' : ''} ${day.cash_gap ? 'calendar-day--gap' : ''}">
-          <span>${App.esc(day.date || 'Без срока')}</span><strong>${this.money(day.amount)}</strong><small>${day.invoices} док. · накопительно ${this.money(day.cumulative)}</small>${day.cash_gap ? `<b>Кассовый разрыв ${this.money(day.cash_gap)}</b>` : ''}
+          <span>${day.date ? App.esc(this.day(day.date)) : 'Без срока'}</span><strong>${this.money(day.amount)}</strong><small>${day.invoices} док. · накопительно ${this.money(day.cumulative)}</small>${day.cash_gap ? `<b>Кассовый разрыв ${this.money(day.cash_gap)}</b>` : ''}
         </div>`).join('') : this.empty('Открытых обязательств нет')}</div>
       </article>
       <article class="card operations-panel operations-panel--wide">
         <div class="operations-panel__head"><div><span class="operations-eyebrow">Сверка платежей</span><h3>Накладные, Сбер и банковские операции</h3></div><small>Автосопоставление объясняется суммой, ИНН, номером и датой</small></div>
         <div class="table-wrap"><table class="operations-table"><thead><tr><th>Накладная</th><th>Поставщик</th><th>Срок и приоритет</th><th>Сумма</th><th>Платёж</th><th>Пауза</th></tr></thead><tbody>
           ${rows.map(row => `<tr>
-            <td><a href="#/invoices/${row.invoice_id}"><strong>№${App.esc(row.invoice_number || row.invoice_id)}</strong></a><small>${App.esc(row.invoice_date || '')}</small></td>
+            <td><a href="#/invoices/${row.invoice_id}"><strong>№${App.esc(row.invoice_number || row.invoice_id)}</strong></a><small>${App.esc(this.day(row.invoice_date))}</small></td>
             <td>${App.esc(row.supplier || '—')}</td>
             <td><input class="calendar-date" id="ops-due-${row.invoice_id}" type="date" value="${App.esc(row.due_date || '')}"><select id="ops-priority-${row.invoice_id}">${['low','normal','high','critical'].map(value => `<option value="${value}"${row.payment_priority === value ? ' selected' : ''}>${({ low: 'низкий', normal: 'обычный', high: 'высокий', critical: 'критичный' })[value]}</option>`).join('')}</select></td>
             <td>${this.money(row.total_sum)}</td>
@@ -297,7 +312,7 @@ const Operations = {
     return `<div class="report-toolbar"><div><span class="operations-eyebrow">Управленческие отчёты</span><h3>Расходы, качество и покрытие платежей</h3></div><div><button class="btn btn-outline btn-sm" onclick="Operations.exportReportsCsv()">Скачать CSV</button><button class="btn btn-primary btn-sm" onclick="window.print()">Печать / PDF</button></div></div>
       <div class="report-grid">
         <article class="card report-card"><span>Покрытие сверкой</span><strong>${coverage.coverage_percent}%</strong><small>${coverage.reconciled} из ${coverage.total} документов</small><div class="report-progress"><i style="width:${Math.min(100, coverage.coverage_percent)}%"></i></div></article>
-        <article class="card operations-panel"><div class="operations-panel__head"><div><span class="operations-eyebrow">12 месяцев</span><h3>Расходы по месяцам</h3></div></div><div class="report-list">${monthly.map(row => `<div><span>${App.esc(row.period)} <small>${row.invoices} док.</small></span><strong>${this.money(row.amount)}</strong></div>`).join('') || this.empty('Нет данных')}</div></article>
+        <article class="card operations-panel"><div class="operations-panel__head"><div><span class="operations-eyebrow">12 месяцев</span><h3>Расходы по месяцам</h3></div></div><div class="report-list">${monthly.map(row => `<div><span>${App.esc(this.month(row.period))} <small>${row.invoices} док.</small></span><strong>${this.money(row.amount)}</strong></div>`).join('') || this.empty('Нет данных')}</div></article>
         <article class="card operations-panel"><div class="operations-panel__head"><div><span class="operations-eyebrow">Документы</span><h3>Структура потока</h3></div></div><div class="report-list">${types.map(row => `<div><span>${App.esc(row.document_type)} <small>${row.invoices} док.</small></span><strong>${this.money(row.amount)}</strong></div>`).join('') || this.empty('Нет данных')}</div></article>
       </div>${this.renderRootCauses()}`;
   },
