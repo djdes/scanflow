@@ -1,5 +1,5 @@
 import { getDb } from '../db';
-import { itemNameKey } from '../../mapping/nameKey';
+import { itemNameKey, equivalentItemNameKeys } from '../../mapping/nameKey';
 
 export interface NomenclatureMapping {
   id: number;
@@ -99,8 +99,17 @@ export const mappingRepo = {
   async getConfirmed(scannedName: string, ownerUserId: number): Promise<NomenclatureMapping | undefined> {
     const exact = await this.getByScannedName(scannedName, ownerUserId);
     if (exact?.confirmed_at && exact.onec_guid && !exact.orphaned_at) return exact;
-    const byKey = await this.getByNameKey(itemNameKey(scannedName), ownerUserId);
-    return byKey?.confirmed_at ? byKey : undefined;
+    const keys = equivalentItemNameKeys(scannedName).map(k => k.slice(0, 255));
+    if (!keys.length) return undefined;
+    const rows = await getDb().prepare(`
+      SELECT * FROM nomenclature_mapping_cards
+       WHERE owner_user_id = ? AND name_key IN (${keys.map(() => '?').join(',')})
+         AND confirmed_at IS NOT NULL AND orphaned_at IS NULL
+         AND onec_guid IS NOT NULL AND onec_guid != ''
+       ORDER BY confirmed_at DESC, id DESC
+    `).all<NomenclatureMapping>(ownerUserId, ...keys);
+    // Разные подтверждённые варианты — не угадываем между ними.
+    return new Set(rows.map(r => r.onec_guid)).size === 1 ? rows[0] : undefined;
   },
 
   /**

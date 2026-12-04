@@ -49,15 +49,14 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | OrdersFlow | og:image в PNG (#6, закрыт), цена тарифа в пререндере и JSON-LD (#11) |
 | TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17, ждёт решения) |
 | scanflow | Dependabot (#15), gitleaks (#8), npm audit (#6, #9) — ждут решения |
-| yesbeatru | проверка секретов в PR (#537) |
+| yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
+| scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
 ### Ждут слияния (не повторять)
 
 - **TasksFlow**: `og:image` в PNG вместо SVG — [#17](https://github.com/djdes/TasksFlow/pull/17).
-- **yesbeatru**: цена в микроразметке каталога — число вместо «1 490» / «19,99», плюс `availability`.
-  [#708 в `main`](https://github.com/djdes/yesbeatru/pull/708) и [#709 в `prod`](https://github.com/djdes/yesbeatru/pull/709).
 - **yesbeatru**: зачёркнутая цена и `priceValidUntil` в JSON-LD товара. Открыты [#590 в `main`](https://github.com/djdes/yesbeatru/pull/590) и [#591 в `prod`](https://github.com/djdes/yesbeatru/pull/591).
 
 ### Идеи, ещё не сделанные (бери сверху, вычёркивай)
@@ -114,6 +113,10 @@ Telegram/WhatsApp/VK без превью (так найден TasksFlow #17). З
 контейнера не открылись scanflow.ru, wesetup.ru и yesbeat.ru (len=0), projectsflow.ru — через раз.
 Нужен еженедельный workflow `seo-probe.yml` (curl: код главной, неизвестного пути, robots,
 sitemap, llms.txt, canonical, og:image) с отчётом в summary; рутина читает итог через `actions_list`.
+SEO-инварианты по исходникам — `bash seo-grep.sh` (рядом с этим файлом): `lastmod` = «сегодня» в sitemap,
+SVG в `og:image`, `noindex`, canonical на http/localhost — grep по всем репозиториям, сеть не нужна. Запускать
+в п. 0 вместе с `head-audit.sh`: 27.11 из облака не открылся ни один боевой сайт, а grep нашёл «сегодня» в
+sitemap scanflow и OrdersFlow.
 Сверка микроразметки в HTML-атрибутах, а не только в JSON-LD: `grep -rn 'itemprop="price"'` по шаблонам.
 Если цена идёт через форматтер витрины (`convert`, `number_format`, `toLocaleString`), робот получает «1 490» или
 «19,99», и валидатор отклоняет всю разметку. Так найдены yesbeatru #708/#709. Нужна проверка `is_numeric` в тесте

@@ -81,6 +81,23 @@ const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   акт: 'Акт', кассовый_чек: 'Кассовый чек', авансовый_отчет: 'Авансовый отчёт', прочее: 'Другой документ',
 };
 
+export function documentTypeLabel(code: string | null | undefined): string {
+  if (!code || code === 'не определён') return 'Тип не определён';
+  return DOCUMENT_TYPE_LABELS[code] || code;
+}
+
+// «Структура потока» в отчётах: тот же перевод кодов, что в «По типу документа» ниже.
+export function labelReportTypes<T extends { document_types: Array<{ document_type: string; invoices: number; amount: number }> }>(reports: T): T {
+  const merged = new Map<string, { document_type: string; invoices: number; amount: number }>();
+  for (const row of reports.document_types) {
+    const name = documentTypeLabel(row.document_type);
+    const prev = merged.get(name);
+    if (prev) { prev.invoices += Number(row.invoices); prev.amount += Number(row.amount); }
+    else merged.set(name, { document_type: name, invoices: Number(row.invoices), amount: Number(row.amount) });
+  }
+  return { ...reports, document_types: [...merged.values()].sort((a, b) => b.invoices - a.invoices) };
+}
+
 // Причина для группировки — без подробностей после двоеточия: «Не сопоставлено: 3» и
 // «Не сопоставлено: 4» — одна причина у двух накладных, а не две разные по одной.
 export function rootCauseName(reason: string): string {
@@ -94,7 +111,7 @@ export function aggregateRootCauses(rows: Array<{ reasons: string[]; supplier?: 
   return {
     by_reason: counts(rows.flatMap(row => [...new Set(row.reasons.map(rootCauseName))])),
     by_supplier: counts(rows.map(row => row.supplier || 'Поставщик не определён')).slice(0, 10),
-    by_document_type: counts(rows.map(row => (row.invoice_type && DOCUMENT_TYPE_LABELS[row.invoice_type]) || row.invoice_type || 'Тип не определён')),
+    by_document_type: counts(rows.map(row => documentTypeLabel(row.invoice_type))),
   };
 }
 
@@ -187,7 +204,7 @@ async function buildOverview(req: Request) {
     suppliers,
     forecast,
     calendar,
-    reports,
+    reports: labelReportTypes(reports),
     root_causes: aggregateRootCauses(exceptions),
     approval_delegates: delegates,
     approval_users: approvalUsers.map(user => ({ id: user.id, username: user.username, role: user.role })),
@@ -418,7 +435,7 @@ router.get('/reports', async (req: Request, res: Response) => {
     operationsRepo.exceptions(owner, settings.min_mapping_confidence, settings.require_verified_supplier),
   ]);
   const exceptions = rows.map(row => ({ ...row, reasons: exceptionReasons(row, settings) })).filter(row => row.reasons.length > 0);
-  res.json({ data: { ...reports, root_causes: aggregateRootCauses(exceptions) } });
+  res.json({ data: { ...labelReportTypes(reports), root_causes: aggregateRootCauses(exceptions) } });
 });
 
 router.patch('/suppliers/:inn/terms', requireAdmin, async (req: Request, res: Response) => {
