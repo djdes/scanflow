@@ -52,13 +52,13 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
+| scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12; у HASSR и OrdersFlow было) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
 ### Ждут слияния (не повторять)
 
-- **TasksFlow**: `og:image` в PNG вместо SVG — [#17](https://github.com/djdes/TasksFlow/pull/17).
-- **yesbeatru**: зачёркнутая цена и `priceValidUntil` в JSON-LD товара. Открыты [#590 в `main`](https://github.com/djdes/yesbeatru/pull/590) и [#591 в `prod`](https://github.com/djdes/yesbeatru/pull/591).
+Смотри `ledger.mjs` (открытые PR). На 04.12: Clean-param в scanflow, ProjectsFlow, TasksFlow.
 
 ### Идеи, ещё не сделанные (бери сверху, вычёркивай)
 
@@ -73,7 +73,8 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 - ~~**OrdersFlow**: `Restaurant`/`Menu` JSON-LD на `/m/:slug`~~ — не делать: страница `noindex`, разметку поиск не увидит.
 - **yesbeatru**: ~~`Product` + `Offer`~~ (уже есть с 10.09); осталось `ItemList` в каталоге и `MusicRecording` (BPM, длительность) в карточке трека (цена, BPM, длительность) —
   витрина в Google/Яндексе; `ItemList` в каталоге. Выкладка — двумя PR (main + prod).
-- **TasksFlow**: прайс-якорь «за сотрудника в месяц». (`HowTo` не делать: Google убрал этот расширенный сниппет в 2023.)
+- ~~**TasksFlow**: прайс-якорь «за сотрудника в месяц»~~ — владелец закрыл дважды (#21, #22), не предлагать. (`HowTo` не делать: Google убрал этот расширенный сниппет в 2023.)
+- Пробелы из `seo-parity.sh` на 04.12: IndexNow у scanflow и ProjectsFlow (образец — TasksFlow `server/indexnow.ts` + шаг в `deploy.yml`), RSS блога у ProjectsFlow и TasksFlow.
 - **HASSR-Online**: аудит Core Web Vitals лендинга (LCP-картинка с `fetchpriority=high`, `font-display`). Сделано частично:
   JS кабинета с главной убран (#370). Осталось: HTML главной ~580 КБ (RSC-данные дублируют разметку), 6 CSS по ~440 КБ.
 - ~~**yesbeatru**: `ItemList` с адресами `/products/…` в каталоге~~ — не делать: `robots.txt` закрывает `/products/`
@@ -138,6 +139,10 @@ sitemap scanflow и OrdersFlow.
 Если цена идёт через форматтер витрины (`convert`, `number_format`, `toLocaleString`), робот получает «1 490» или
 «19,99», и валидатор отклоняет всю разметку. Так найдены yesbeatru #708/#709. Нужна проверка `is_numeric` в тесте
 (`tests/seo/catalog_offer.php` — образец: настоящий форматтер, без базы).
+Матрица «у кого из сайтов есть SEO-приём» — `bash seo-parity.sh` (рядом): Clean-param, Content-Signal, llms.txt, IndexNow,
+RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходникам всех репозиториев, сеть не нужна. Пустая клетка
+там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
+не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
