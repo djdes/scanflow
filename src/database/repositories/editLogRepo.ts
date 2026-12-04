@@ -1,4 +1,4 @@
-import { getDb } from '../db';
+import { getDb, type DbAdapter } from '../db';
 import { logger } from '../../utils/logger';
 
 /**
@@ -45,12 +45,12 @@ export function serializeEditValue(v: unknown): string | null {
   return s.length > MAX_VALUE ? s.slice(0, MAX_VALUE) + '…' : s;
 }
 
-export async function logEdit(e: EditEntry): Promise<void> {
+export async function logEdit(e: EditEntry, db?: DbAdapter): Promise<void> {
   try {
     const oldV = serializeEditValue(e.oldValue);
     const newV = serializeEditValue(e.newValue);
     if (oldV === newV) return;
-    await getDb().prepare(`
+    await (db ?? getDb()).prepare(`
       INSERT INTO edit_log (owner_user_id, user_id, invoice_id, item_id, entity, field, old_value, new_value, context)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(

@@ -135,4 +135,87 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('POST /api/invoices
     const res = await request(app).post(`/api/invoices/${id}/merge-into/${id}`).set('X-API-Key', key);
     expect(res.status).toBe(400);
   });
+
+  it('merges selected pages with different OCR numbers only after explicit confirmation and preserves related data', async () => {
+    const key = await setupUser();
+    const target = await createInvoiceWithItems({ file: 'main.jpg', supplier: 'Supplier', number: 'ВМ-2792', total: 100, items: [{ total: 60, row_no: 1 }] });
+    const source = await createInvoiceWithItems({ file: 'tail.jpg', supplier: 'Supplier', number: 'ВМ-2786', total: 100, items: [{ total: 40, row_no: 2 }] });
+    await getDb().prepare('UPDATE invoices SET attr_checked_number = 1, attr_checked_total = 1, pages_confirmed = 1 WHERE id = ?').run(target);
+    await getDb().prepare("INSERT INTO invoice_comments (invoice_id, owner_user_id, body) VALUES (?, 1, 'keep note')").run(source);
+    await getDb().prepare("INSERT INTO edit_log (invoice_id, owner_user_id, entity, field, new_value) VALUES (?, 1, 'invoice', 'invoice_number', 'old correction')").run(source);
+    await getDb().prepare("INSERT INTO invoice_snapshots (invoice_id, kind, invoice_number) VALUES (?, 'baseline', 'ВМ-2786')").run(source);
+    const body = { ids: [source, target], target_id: target };
+    expect((await request(app).post('/api/invoices/merge-selected').set('X-API-Key', key).send(body)).status).toBe(409);
+    expect(await itemCount(source)).toBe(1);
+    const response = await request(app).post('/api/invoices/merge-selected').set('X-API-Key', key).send({ ...body, confirm_different_numbers: true });
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ id: target, invoice_number: 'ВМ-2792', total_sum: 100, pages_confirmed: 0, attr_checked_number: 0, attr_checked_total: 0 });
+    expect(response.body.data.items).toHaveLength(2);
+    expect(response.body.data.file_name).toBe('main.jpg,tail.jpg');
+    expect(await getInvoice(source)).toBeUndefined();
+    expect(await invoiceRepo.resolveMergeTarget(source)).toBe(target);
+    expect(await getDb().prepare('SELECT body FROM invoice_comments WHERE invoice_id = ?').get(target)).toMatchObject({ body: 'keep note' });
+    expect(await getDb().prepare("SELECT invoice_number FROM invoice_snapshots WHERE invoice_id = ? AND kind = 'merge_baseline'").get(target)).toMatchObject({ invoice_number: 'ВМ-2786' });
+    const edits = await getDb().prepare('SELECT field FROM edit_log WHERE invoice_id = ?').all<{ field: string }>(target);
+    expect(edits.map(e => e.field)).toEqual(expect.arrayContaining(['invoice_number', 'merge_selected']));
+  });
+
+  it('does not double the stated grand total even when the combined item sum differs', async () => {
+    const key = await setupUser();
+    const target = await createInvoiceWithItems({ file: 'a.jpg', supplier: 'X', number: 'N', total: 100, items: [{ total: 70, row_no: 1 }] });
+    const source = await createInvoiceWithItems({ file: 'b.jpg', supplier: 'X', number: 'N', total: 100, items: [{ total: 60, row_no: 2 }] });
+    const response = await request(app).post('/api/invoices/merge-selected').set('X-API-Key', key).send({ ids: [target, source], target_id: target });
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ total_sum: 100, items_total_mismatch: 1 });
+  });
+
+  it.each(['invoice_date', 'supplier_inn', 'foreign', 'approved', 'xml', 'paid', 'queue', 'approval'])('validates every selected page before modifying anything: %s', async conflict => {
+    const key = await setupUser();
+    const ids = [];
+    for (let i = 0; i < 3; i++) ids.push(await createInvoiceWithItems({ file: `p${i}.jpg`, supplier: 'X', number: 'N', total: 100, items: [{ total: 30, row_no: i + 1 }] }));
+    if (conflict === 'invoice_date') {
+      await getDb().prepare('UPDATE invoices SET invoice_date = NULL WHERE id = ?').run(ids[0]);
+      await getDb().prepare("UPDATE invoices SET invoice_date = '2026-05-27' WHERE id = ?").run(ids[2]);
+    } else if (conflict === 'supplier_inn') {
+      await getDb().prepare("UPDATE invoices SET supplier_inn = '123' WHERE id = ?").run(ids[1]);
+      await getDb().prepare("UPDATE invoices SET supplier_inn = '456' WHERE id = ?").run(ids[2]);
+    } else if (conflict === 'foreign') await getDb().prepare('UPDATE invoices SET owner_user_id = 9 WHERE id = ?').run(ids[2]);
+    else if (conflict === 'approved') await getDb().prepare('UPDATE invoices SET approved_for_1c = 1 WHERE id = ?').run(ids[2]);
+    else if (conflict === 'xml') await getDb().prepare("UPDATE invoices SET ocr_engine = 'xml_upd' WHERE id = ?").run(ids[2]);
+    else if (conflict === 'paid') await getDb().prepare('UPDATE invoices SET paid_externally = 1 WHERE id = ?').run(ids[2]);
+    else if (conflict === 'queue') await getDb().prepare("INSERT INTO recognition_jobs (owner_user_id, file_name, file_path, file_hash, original_name, invoice_id) VALUES (1, 'p2.jpg', '/t/p2.jpg', ?, 'p2.jpg', ?)").run('b'.repeat(64), ids[2]);
+    else await getDb().prepare("INSERT INTO approval_requests (invoice_id, action, requested_by) VALUES (?, '1c', 1)").run(ids[2]);
+    const response = await request(app).post('/api/invoices/merge-selected').set('X-API-Key', key).send({ ids, target_id: ids[0], confirm_different_numbers: true });
+    expect(response.status).toBe(conflict === 'foreign' ? 404 : 409);
+    for (const id of ids) { expect(await itemCount(id)).toBe(1); expect(await getInvoice(id)).toBeDefined(); }
+  });
+
+  it('merges three pages into the selected primary and preserves pre-existing redirects', async () => {
+    const key = await setupUser();
+    const ids = [];
+    for (let i = 0; i < 3; i++) ids.push(await createInvoiceWithItems({ file: `p${i}.jpg`, supplier: 'X', number: i ? `N-${i}` : null, total: 90, items: [{ total: 30, row_no: i + 1 }] }));
+    await getDb().prepare('INSERT INTO invoice_merges (source_id, target_id) VALUES (9999, ?)').run(ids[0]);
+    const response = await request(app).post('/api/invoices/merge-selected').set('X-API-Key', key).send({ ids, target_id: ids[1], confirm_different_numbers: true });
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ id: ids[1], invoice_number: 'N-1', total_sum: 90, file_name: 'p1.jpg,p0.jpg,p2.jpg' });
+    expect(response.body.data.items).toHaveLength(3);
+    expect(await invoiceRepo.resolveMergeTarget(9999)).toBe(ids[1]);
+    expect(await invoiceRepo.resolveMergeTarget(ids[0])).toBe(ids[1]);
+    expect(await invoiceRepo.resolveMergeTarget(ids[2])).toBe(ids[1]);
+  });
+
+  it('rolls back all selected pages and their notes when the final recalculation fails', async () => {
+    const key = await setupUser();
+    const ids = [];
+    for (let i = 0; i < 3; i++) ids.push(await createInvoiceWithItems({ file: `p${i}.jpg`, supplier: 'X', number: 'N', total: 100, items: [{ total: 30, row_no: i + 1 }] }));
+    await getDb().prepare("INSERT INTO invoice_comments (invoice_id, owner_user_id, body) VALUES (?, 1, 'rollback note')").run(ids[1]);
+    const fail = vi.spyOn(invoiceRepo, 'recalculateTotal').mockRejectedValueOnce(Error('database interrupted'));
+    try {
+      const response = await request(app).post('/api/invoices/merge-selected').set('X-API-Key', key).send({ ids, target_id: ids[0] });
+      expect(response.status).toBe(500);
+      for (const id of ids) { expect(await itemCount(id)).toBe(1); expect(await getInvoice(id)).toBeDefined(); }
+      expect(await invoiceRepo.resolveMergeTarget(ids[1])).toBeNull();
+      expect(await getDb().prepare('SELECT body FROM invoice_comments WHERE invoice_id = ?').get(ids[1])).toMatchObject({ body: 'rollback note' });
+    } finally { fail.mockRestore(); }
+  });
 });

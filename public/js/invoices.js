@@ -486,6 +486,7 @@ const Invoices = {
 
     bar.innerHTML = `
       <span class="bulk-count">Выбрано ${n}</span>
+      ${n >= 2 ? '<button class="btn btn-outline btn-sm" onclick="Invoices.bulkMerge(event)">Объединить</button>' : ''}
       <button class="btn btn-primary btn-sm" onclick="Invoices.bulkSend('onec', event)">&rarr; 1С</button>
       <button class="btn btn-primary btn-sm"${sberAttrs} onclick="Invoices.bulkSend('sber', event)">&rarr; Сбер</button>
       <button class="btn btn-primary btn-sm"${sberAttrs} onclick="Invoices.bulkSend('both', event)">&rarr; 1С и Сбер</button>
@@ -493,6 +494,12 @@ const Invoices = {
       <button class="btn btn-outline btn-sm bulk-danger" onclick="Invoices.bulkDelete(event)">Удалить</button>
       <button class="btn btn-outline btn-sm" onclick="Invoices.clearSelection()">Снять выделение</button>
       ${hint}`;
+  },
+
+  async bulkMerge(ev) {
+    const ids = [...this._selected];
+    if (ids.length < 2) return;
+    return this._withGuard('bulkMerge', () => App.withBusyButton(ev?.currentTarget, () => InvoiceMerge.openSelected(ids)));
   },
 
   // Сколько выделенных накладных ещё не прошли сверку реквизитов.
@@ -1554,6 +1561,7 @@ const Invoices = {
       supplier_account: 'Счёт', supplier_corr_account: 'Корсчёт', supplier_address: 'Адрес',
       invoice_type: 'Тип документа', quantity: 'Количество', unit: 'Единица', price: 'Цена', qty_confirmed: 'Проверка количества и единицы',
       total: 'Сумма строки', mapped_name: 'Название (1С)', onec_guid: 'Позиция 1С', unit_cost_formula: 'Формула цены за единицу',
+      merge_selected: 'Объединение выбранных накладных',
     };
     const fmt = (v) => (v == null || v === '') ? '—' : App.esc(String(v).replace(/^"|"$/g, ''));
     const MONEY_FIELDS = new Set(['total_sum', 'vat_sum', 'price', 'total']);

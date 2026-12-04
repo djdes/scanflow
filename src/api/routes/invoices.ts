@@ -69,7 +69,7 @@ import { snapshotRepo, headerRestorePatch, RESTORABLE_HEADER_FIELDS, type Restor
 import { invoiceFileKind, isXmlFileName, isXmlInvoice, xmlDownloadName } from '../../xml';
 import { AiUnavailableError } from '../../ai/errors';
 import { mergeBlockedByNumber } from '../../services/mergeDecision';
-import { mergeInvoicePages, ManualMergeError } from '../../services/manualInvoiceMerge';
+import { mergeInvoicePages, mergeSelectedInvoicePages, ManualMergeError } from '../../services/manualInvoiceMerge';
 import { aiEngineState } from '../../ai/engine';
 import { rub } from '../../utils/ru';
 
@@ -1102,6 +1102,25 @@ router.post('/:id/unapprove', async (req: Request, res: Response) => {
     summary: `Отозвана отправка накладной №${invoice.invoice_number ?? id} в 1С`,
   });
   res.json({ data: { id, approved_for_1c: false } });
+});
+
+// Явное ручное объединение всего выбранного набора в одной транзакции.
+router.post('/merge-selected', async (req: Request, res: Response) => {
+  const { ids, target_id, confirm_different_numbers } = req.body ?? {};
+  if (!Array.isArray(ids) || ids.length < 2 || ids.length > 20 || new Set(ids).size !== ids.length
+    || ids.some(id => !Number.isSafeInteger(id) || id <= 0) || !Number.isSafeInteger(target_id) || !ids.includes(target_id)
+    || (confirm_different_numbers !== undefined && typeof confirm_different_numbers !== 'boolean')) {
+    res.status(400).json({ error: 'Выберите от 2 до 20 разных накладных и основную карточку из выбранных.' });
+    return;
+  }
+  try {
+    await mergeSelectedInvoicePages(ids, target_id, req.user!.id, confirm_different_numbers === true);
+    res.json({ data: await invoiceRepo.getWithItems(target_id) });
+  } catch (error) {
+    if (error instanceof ManualMergeError) { res.status(error.status).json({ error: error.message }); return; }
+    logger.error('Failed to merge selected invoices', { ids, targetId: target_id, error: (error as Error).message });
+    res.status(500).json({ error: 'Не удалось завершить объединение. Обновите список перед повторной попыткой.' });
+  }
 });
 
 // POST /api/invoices/:id/merge-into/:targetId — manually fold one invoice

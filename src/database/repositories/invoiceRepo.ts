@@ -154,6 +154,8 @@ export interface Invoice {
   sent_at: string | null;
   approved_for_1c: number;
   approved_at: string | null;
+  onec_pulled_at?: string | null;
+  onec_document_ref?: string | null;
   file_hash: string | null;
   items_total_mismatch: number;
   telegram_message_id: number | null;
