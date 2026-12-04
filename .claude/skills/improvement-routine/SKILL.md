@@ -46,10 +46,11 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | Репозиторий | Сделано |
 |---|---|
 | ProjectsFlow | JSON-LD главной с ценами и FAQ (#28), Dependabot (#26), soft-404 → настоящий 404 у SPA (#92) |
-| OrdersFlow | og:image в PNG (#6, закрыт), цена тарифа в пререндере и JSON-LD (#11), PNG-иконки (apple-touch, favicon.ico, манифест 192/512) + `logo`/`@id` у Organization и publisher статей (#16, ждёт решения) |
+| OrdersFlow | og:image в PNG (#6, закрыт), цена тарифа в пререндере и JSON-LD (#11), PNG-иконки (apple-touch, favicon.ico, манифест 192/512) + `logo`/`@id` у Organization и publisher статей (#16) |
 | TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17, ждёт решения) |
 | scanflow | Dependabot (#15), gitleaks (#8), npm audit (#6, #9) — ждут решения |
 | yesbeatru | проверка секретов в PR (#537) |
+| scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
@@ -121,6 +122,10 @@ sitemap, llms.txt, canonical, og:image) с отчётом в summary; рутин
 192/512 (Android не предложит установить), у `Organization` нет `logo` (так найден OrdersFlow #16). Проверка по
 коду, без прода: `grep -rn 'apple-touch-icon\|"icons"' --include=*.html --include=*.webmanifest --include=*.ts` во всех
 репозиториях; SVG в `apple-touch-icon` или манифест без PNG = находка.
+SEO-инварианты по исходникам — `bash seo-grep.sh` (рядом с этим файлом): `lastmod` = «сегодня» в sitemap,
+SVG в `og:image`, `noindex`, canonical на http/localhost — grep по всем репозиториям, сеть не нужна. Запускать
+в п. 0 вместе с `head-audit.sh`: 27.11 из облака не открылся ни один боевой сайт, а grep нашёл «сегодня» в
+sitemap scanflow и OrdersFlow.
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
