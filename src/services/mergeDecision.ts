@@ -38,7 +38,9 @@ const SUM_EPSILON = 0.01;
  *
  * Обоснование порога:
  *  - позиций: настоящая многостраничная даёт объединение всех строк, поэтому
- *    unified.itemCount >= Σ(страницы). Меньше — Claude потерял строку.
+ *    unified.itemCount >= Σ(страницы) минус доказанные повторы строк исходного
+ *    JSON (повторный снимок/перекрытие страниц, сверенные с общим итогом).
+ *    Меньше — Claude потерял строку.
  *  - сумма: для настоящей многостраничной итог последней страницы (grand total)
  *    >= суммы любой отдельной страницы, поэтому unified.total >= max(страницы).
  *    Меньше — проглочен целый документ (как №288 = 9000 при unified 8900).
@@ -48,9 +50,12 @@ const SUM_EPSILON = 0.01;
 export function mergeLostData(
   pages: Array<{ itemCount: number; totalSum: number | null }>,
   unified: { itemCount: number; totalSum: number | null },
+  // Only a deterministic merge of source JSON may lower this count after
+  // removing repeated printed rows whose numbers and invoice total agree.
+  verifiedRepeatedRows = 0,
 ): boolean {
   const sumItems = pages.reduce((acc, p) => acc + p.itemCount, 0);
-  if (unified.itemCount < sumItems) return true;
+  if (unified.itemCount < sumItems - verifiedRepeatedRows) return true;
 
   const maxPageTotal = pages.reduce((acc, p) => Math.max(acc, p.totalSum ?? 0), 0);
   if ((unified.totalSum ?? 0) + SUM_EPSILON < maxPageTotal) return true;
