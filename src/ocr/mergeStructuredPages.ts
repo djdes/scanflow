@@ -1,5 +1,6 @@
 import type { ParsedInvoiceData } from './types';
 import { normalizeInvoiceNumber } from '../utils/invoiceNumber';
+import { removeVerifiedRepeatedRows } from './repeatedRows';
 
 const HEADER_FIELDS = [
   'invoice_type', 'invoice_number', 'invoice_date', 'supplier', 'supplier_inn',
@@ -12,6 +13,10 @@ const HEADER_FIELDS = [
  * null означает обычный OCR-текст: ему по-прежнему нужен текстовый анализатор.
  */
 export function mergeStructuredPageText(text: string, pageCount: number): ParsedInvoiceData | null {
+  return mergeStructuredPageTextWithReport(text, pageCount)?.data ?? null;
+}
+
+export function mergeStructuredPageTextWithReport(text: string, pageCount: number): { data: ParsedInvoiceData; repeatedRows: number } | null {
   if (!Number.isInteger(pageCount) || pageCount < 2) return null;
   const parts = text.split('--- СТРАНИЦА ---');
   if (parts.length !== pageCount) return null;
@@ -49,5 +54,6 @@ export function mergeStructuredPageText(text: string, pageCount: number): Parsed
     if (typeof page.total_sum === 'number' && Number.isFinite(page.total_sum)) merged.total_sum = page.total_sum;
     if (typeof page.vat_sum === 'number' && Number.isFinite(page.vat_sum)) merged.vat_sum = page.vat_sum;
   }
-  return merged;
+  const data = removeVerifiedRepeatedRows(merged);
+  return { data, repeatedRows: merged.items.length - data.items.length };
 }

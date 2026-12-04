@@ -33,6 +33,16 @@ const reading = (over: Record<string, unknown> = {}) => JSON.stringify({
 });
 
 describe('распознавание через шлюз', () => {
+  it('removes proven repeated rows before validation and saves repaired JSON for later page merges', async () => {
+    const item = JSON.parse(reading()).items[0];
+    item.catalog_idx = 1;
+    h.structured.mockResolvedValue({ text: reading({ items: [item, { ...item }] }), truncated: false });
+    const r = await analyzeImageWithVerification(photo, GPT, [{ guid: 'bread', name: 'Хлеб', unit: 'шт' }]);
+    expect(r.data?.items).toEqual([item]);
+    expect(JSON.parse(r.rawText!).items).toEqual([item]);
+    expect(h.structured).toHaveBeenCalledTimes(1);
+  });
+
   it('картинка уходит в шлюз с моделью из target и схемой invoice', async () => {
     h.structured.mockResolvedValue({ text: reading(), truncated: false });
     const r = await analyzeImageWithVerification(photo, GPT);

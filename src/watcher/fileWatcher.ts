@@ -14,6 +14,7 @@ import { onecNomenclatureRepo, OnecNomenclatureRow } from '../database/repositor
 import type { MappingResult } from '../mapping/nomenclatureMapper';
 import { evaluateInvoiceQuality } from '../automation/qualityGate';
 import type { ParsedInvoiceData, ParsedInvoiceItem } from '../ocr/types';
+import { mergeStructuredPageTextWithReport } from '../ocr/mergeStructuredPages';
 import { mapItemsWithAi } from '../ocr/claudeApiAnalyzer';
 import { aiTargetFromConfig } from '../ai/engine';
 import { AiUnavailableError } from '../ai/errors';
@@ -1239,7 +1240,8 @@ export class FileWatcher {
               ) as unknown as ParsedInvoiceData;
 
               // Пост-проверка (Секция 2 спеки). Если объединённый разбор вернул
-              // МЕНЬШЕ позиций или МЕНЬШУЮ сумму, чем было суммарно на страницах
+              // МЕНЬШЕ позиций (за вычетом доказанных повторов исходного JSON)
+              // или МЕНЬШУЮ сумму, чем было суммарно на страницах
               // до склейки — Claude схлопнул документы и потерял содержимое (ровно
               // симптом инцидента №288: unified 8900 при проглоченной 9000). Не
               // коммитим такой результат: бросаем — и lossless append-fallback ниже
@@ -1248,7 +1250,7 @@ export class FileWatcher {
               if (mergeLostData(mergePagesBefore, {
                 itemCount: unifiedParsed.items.length,
                 totalSum: unifiedParsed.total_sum ?? null,
-              })) {
+              }, mergeStructuredPageTextWithReport(combinedText, pageCount)?.repeatedRows)) {
                 logger.warn('Multi-page merge post-check: unified re-analysis lost data — folding via lossless append instead', {
                   targetInvoiceId,
                   before: mergePagesBefore,
