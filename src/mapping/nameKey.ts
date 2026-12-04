@@ -59,6 +59,8 @@ export function itemNameKey(name: string): string {
 }
 
 export interface ItemAttrs {
+  temperatures: string[];
+  meatCuts: string[];
   volumesMl: number[];
   massesG: number[];
   dims: string[];
@@ -68,15 +70,37 @@ export interface ItemAttrs {
   codes: string[];
 }
 
+const TEMPERATURE_WORDS = {
+  chilled: ['охл', 'охлажд', 'охлажденный', 'охлажденная', 'охлажденное', 'охлажденные'],
+  frozen: ['зам', 'замор', 'замороженный', 'замороженная', 'замороженное', 'замороженные', 'заморозка', 'с/м'],
+};
+
+/** Ищем и старые сохранённые ключи, не меняя ключи отклонений и правил единиц. */
+export function equivalentItemNameKeys(name: string): string[] {
+  const key = itemNameKey(name);
+  const tokens = key.split(' ');
+  const groups = Object.values(TEMPERATURE_WORDS).filter(words => tokens.some(t => words.includes(t)));
+  if (groups.length !== 1) return key ? [key] : [];
+  const words = groups[0];
+  return [...new Set([key, ...words.map(word => itemNameKey(tokens.map(t => words.includes(t) ? word : t).join(' ')))])];
+}
+
 const UNIT_SUFFIXES = new Set(['г', 'гр', 'кг', 'мл', 'л', 'мм', 'см', 'м', 'шт', 'п', 'пач', 'пак', 'рул', 'уп', 'т']);
 
 function uniq<T>(xs: T[]): T[] { return Array.from(new Set(xs)); }
 function num(n: string): number { return Math.round(Number(n) * 1000) / 1000; }
 
 export function extractAttrs(name: string): ItemAttrs {
-  const out: ItemAttrs = { volumesMl: [], massesG: [], dims: [], sizes: [], fats: [], calibers: [], codes: [] };
+  const out: ItemAttrs = { temperatures: [], meatCuts: [], volumesMl: [], massesG: [], dims: [], sizes: [], fats: [], calibers: [], codes: [] };
   const orig = (name || '').toLowerCase().replace(/ё/g, 'е');
   let s = stripPackNoise(baseNormalize(name));
+  const words = itemNameKey(name).split(' ');
+  for (const [state, aliases] of Object.entries(TEMPERATURE_WORDS)) {
+    if (words.some(w => aliases.includes(w))) out.temperatures.push(state);
+  }
+  for (const [cut, pattern] of [['карбонад', /^карбон[ао]д/], ['корейка', /^корейк/]] as const) {
+    if (words.some(w => pattern.test(w))) out.meatCuts.push(cut);
+  }
 
   // Жирность: «67%», диапазон «26.5-28.5%».
   s = s.replace(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*%/g, (_m, a: string, b: string) => { out.fats.push(`${num(a)}-${num(b)}`); return ' '; });
@@ -163,6 +187,8 @@ function codesDisjoint(x: string[], y: string[]): boolean {
 
 /** null — совместимы; иначе человекочитаемая причина, почему это разные товары. */
 export function attrsConflict(a: ItemAttrs, b: ItemAttrs): string | null {
+  if (strsDisjoint(a.temperatures, b.temperatures)) return 'температура: охлаждённый и замороженный товар';
+  if (strsDisjoint(a.meatCuts, b.meatCuts)) return `вид товара: ${a.meatCuts.join('/')} ≠ ${b.meatCuts.join('/')}`;
   if (numsDisjoint(a.volumesMl, b.volumesMl)) return `объём: ${a.volumesMl.join('/')} мл ≠ ${b.volumesMl.join('/')} мл`;
   if (numsDisjoint(a.massesG, b.massesG)) return `масса: ${a.massesG.join('/')} г ≠ ${b.massesG.join('/')} г`;
   if (dimsDisjoint(a.dims, b.dims)) return `размер: ${a.dims.join('/')} ≠ ${b.dims.join('/')}`;

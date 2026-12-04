@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../../src/utils/mailer', () => ({ sendMail: vi.fn(), sendErrorEmail: vi.fn() }));
 
-import { aggregateRootCauses, rootCauseName } from '../../src/api/routes/operations';
+import { aggregateRootCauses, rootCauseName, labelReportTypes } from '../../src/api/routes/operations';
 
 describe('operations root causes', () => {
   it('groups reasons by name without the count after the colon', () => {
@@ -19,5 +19,23 @@ describe('operations root causes', () => {
     ]);
     expect(r.by_reason[0]).toEqual({ name: 'Не сопоставлено', count: 3 });
     expect(r.by_document_type).toEqual([{ name: 'УПД', count: 2 }, { name: 'ТОРГ-12', count: 1 }]);
+  });
+
+  it('labels document types in reports and merges rows with the same label', () => {
+    const r = labelReportTypes({
+      monthly_spend: [],
+      document_types: [
+        { document_type: 'торг_12', invoices: 4, amount: 100 },
+        { document_type: 'упд', invoices: 3, amount: 50 },
+        { document_type: 'не определён', invoices: 1, amount: 10 },
+        { document_type: 'xml_other', invoices: 2, amount: 5 },
+      ],
+    });
+    expect(r.document_types).toEqual([
+      { document_type: 'ТОРГ-12', invoices: 4, amount: 100 },
+      { document_type: 'УПД', invoices: 3, amount: 50 },
+      { document_type: 'xml_other', invoices: 2, amount: 5 },
+      { document_type: 'Тип не определён', invoices: 1, amount: 10 },
+    ]);
   });
 });

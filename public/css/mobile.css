@@ -318,6 +318,11 @@ html[data-text] .m-back:not([hidden]) ~ .m-brand span { display: none; }
 .m-tile span { font-size: 1.125rem; font-weight: 600; }
 .m-tile--amber { background: var(--m-amber-bg); color: var(--m-amber); }
 .m-tile--green { background: var(--m-green-bg); color: var(--m-green); }
+/* Крупный/огромный текст на узком телефоне: «Проверить» не помещался в половину ширины
+   и вылезал за плитку — плитки встают одна под другой. */
+@media (max-width: 380px) {
+  html[data-text] .m-tiles { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ── Карточки накладных ────────────────────────────────────────────── */
 .m-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -621,7 +626,7 @@ html[data-text] .m-back:not([hidden]) ~ .m-brand span { display: none; }
 .m-glyph--dots circle { fill: currentColor; stroke: none; }
 
 /* ── Переключатель (вкл/выкл) в пунктах «Ещё» ─────────────────────── */
-.m-more__item--row { justify-content: space-between; gap: 12px; }
+.m-more__item--row { justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
 .m-switch {
   position: relative;
   flex: none;
