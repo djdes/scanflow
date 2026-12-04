@@ -46,10 +46,10 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | Репозиторий | Сделано |
 |---|---|
 | ProjectsFlow | JSON-LD главной с ценами и FAQ (#28), Dependabot (#26), soft-404 → настоящий 404 у SPA (#92) |
-| OrdersFlow | og:image в PNG (#6, закрыт), цена тарифа в пререндере и JSON-LD (#11) |
+| OrdersFlow | og:image в PNG (#6, закрыт), цена тарифа в пререндере и JSON-LD (#11), PNG-иконки (apple-touch, favicon.ico, манифест 192/512) + `logo`/`@id` у Organization и publisher статей (#16) |
 | TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17, ждёт решения) |
 | scanflow | Dependabot (#15), gitleaks (#8), npm audit (#6, #9) — ждут решения |
-| yesbeatru | проверка секретов в PR (#537) |
+| yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
 
@@ -61,6 +61,11 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 - **yesbeatru**: зачёркнутая цена и `priceValidUntil` в JSON-LD товара. Открыты [#590 в `main`](https://github.com/djdes/yesbeatru/pull/590) и [#591 в `prod`](https://github.com/djdes/yesbeatru/pull/591).
 
 ### Идеи, ещё не сделанные (бери сверху, вычёркивай)
+
+- **yesbeatru**: в `robots.txt` нет строки `Sitemap:` (карта — `/sitemap.xml`). Не делать вслепую: `robots.txt`
+  нет в `.github/prod-deploy-files.txt`, что лежит на проде — неизвестно (из облака yesbeat.ru не открывается),
+  а один `robots.txt` отдаётся на нескольких доменах. Там же `yandex.php` пишет дату YML как `H:m` (месяц вместо
+  минут) — тоже не в списке выкатки. Сначала сверка прода (`prod-drift-check`), потом PR в `main` + `prod`.
 
 - ~~**scanflow**: JSON-LD главной и статей~~ — уже есть (`SoftwareApplication`, `FAQPage`, `BlogPosting`). Цена «0 ₽, открытая бета»
   в разметке верна, пока идёт бета: тарифы 990/4 990 ₽ переносить в `offers` — когда включится оплата.
@@ -121,10 +126,18 @@ sitemap, llms.txt, canonical, og:image) с отчётом в summary; рутин
 «Чужой» JS на публичных страницах — `bash bundle-audit.sh` (рядом): число и вес скриптов главной, флаг на файлы с
 `(dashboard)`/`cabinet`/`admin` в пути (так найден HASSR-Online #370, 344 КБ кабинета на главной wesetup.ru). Модуль из
 RSC-данных Next опознаётся по номеру: `grep -oE '[,{]<id>:.{0,300}'` в чанках из его списка.
+Иконки — частая дыра: `apple-touch-icon` на SVG (iPhone не покажет), нет `/favicon.ico` (404), в манифесте нет PNG
+192/512 (Android не предложит установить), у `Organization` нет `logo` (так найден OrdersFlow #16). Проверка по
+коду, без прода: `grep -rn 'apple-touch-icon\|"icons"' --include=*.html --include=*.webmanifest --include=*.ts` во всех
+репозиториях; SVG в `apple-touch-icon` или манифест без PNG = находка.
 SEO-инварианты по исходникам — `bash seo-grep.sh` (рядом с этим файлом): `lastmod` = «сегодня» в sitemap,
 SVG в `og:image`, `noindex`, canonical на http/localhost — grep по всем репозиториям, сеть не нужна. Запускать
 в п. 0 вместе с `head-audit.sh`: 27.11 из облака не открылся ни один боевой сайт, а grep нашёл «сегодня» в
 sitemap scanflow и OrdersFlow.
+Сверка микроразметки в HTML-атрибутах, а не только в JSON-LD: `grep -rn 'itemprop="price"'` по шаблонам.
+Если цена идёт через форматтер витрины (`convert`, `number_format`, `toLocaleString`), робот получает «1 490» или
+«19,99», и валидатор отклоняет всю разметку. Так найдены yesbeatru #708/#709. Нужна проверка `is_numeric` в тесте
+(`tests/seo/catalog_offer.php` — образец: настоящий форматтер, без базы).
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
