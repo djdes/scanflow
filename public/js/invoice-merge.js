@@ -12,6 +12,74 @@ const InvoiceMerge = {
     if (Boolean(a.invoice_number) !== Boolean(b.invoice_number)) return a.invoice_number ? a : b;
     return a.id < b.id ? a : b;
   },
+  selectionInfo(rows) {
+    const values = field => new Set(rows.map(row => row[field]).filter(Boolean));
+    const numbers = new Set(rows.map(row => String(row.invoice_number || '').replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).filter(Boolean));
+    let error = '';
+    if (rows.some(row => App.isXmlInvoice(row))) error = 'XML содержит документ целиком — объединять его с другими нельзя.';
+    else if (values('invoice_date').size > 1 || values('supplier_inn').size > 1) error = 'У выбранных накладных различаются дата или ИНН поставщика.';
+    else if (rows.some(row => row.status !== 'processed' || row.duplicate_of || row.approved_for_1c || row.onec_pulled_at || row.onec_document_ref)) error = 'Выберите обработанные накладные, ещё не отправленные в 1С.';
+    else if (rows.some(row => row.paid_externally || row.sber_payment_status)) error = 'У выбранной накладной есть оплата или платёжный документ. Сначала проверьте оплату.';
+    return { error, differentNumbers: numbers.size > 1, total: Math.max(...rows.map(row => Number(row.total_sum || 0))) };
+  },
+  async openSelected(ids) {
+    if (ids.length < 2 || ids.length > 20 || new Set(ids).size !== ids.length) {
+      App.notify('Выберите от 2 до 20 накладных.', 'info'); return;
+    }
+    let rows;
+    try { rows = await Promise.all(ids.map(async id => (await App.apiJson(`/invoices/${Number(id)}`)).data)); }
+    catch (error) { App.notify(error.message, 'error'); return; }
+    const info = this.selectionInfo(rows);
+    if (info.error) { App.notify(info.error, 'error'); return; }
+    document.getElementById('invoice-merge-dialog')?.close();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'invoice-merge-dialog'; dialog.className = 'nomenclature-picker-dialog';
+    dialog.setAttribute('aria-labelledby', 'merge-selected-title');
+    const preferred = rows.reduce((a, b) => this.preferredTarget(a, b));
+    dialog.innerHTML = `<div class="nom-choice-header"><h2 id="merge-selected-title">Объединить выбранные накладные</h2><button type="button" class="nom-choice-close" aria-label="Закрыть">×</button></div>
+      <p class="nom-choice-source">Фотографии и все строки товаров сохранятся в одной карточке. Старые ссылки будут открывать её.</p>
+      <ul class="invoice-merge-selected-list">${rows.map(row => `<li><strong>${App.esc(this.label(row))}</strong><br>${App.esc(row.supplier || 'Без поставщика')} · ${App.esc(App.formatDate(row.invoice_date) || 'Без даты')} · ${App.formatMoney(row.total_sum)} ₽</li>`).join('')}</ul>
+      <div class="invoice-merge-preview">
+        <label for="merge-selected-target">Какую карточку и номер оставить</label>
+        <select id="merge-selected-target">${rows.map(row => `<option value="${row.id}"${row.id === preferred.id ? ' selected' : ''}>${App.esc(this.label(row))}</option>`).join('')}</select>
+        <p>Итог по документу: ${App.formatMoney(info.total)} ₽. Суммы страниц не складываются. После объединения сверьте итог и товары со сканами.</p>
+        ${info.differentNumbers ? '<p class="nom-choice-warning">Распознанные номера различаются. Оставим номер выбранной основной карточки.</p><label><input type="checkbox" data-number-confirm> На фото один документ, разные номера — ошибка распознавания</label>' : ''}
+        <label><input type="checkbox" data-confirm> Это страницы одной накладной</label>
+        <p class="nom-choice-error" role="alert" hidden></p>
+        <div class="invoice-merge-actions"><button type="button" data-cancel class="btn btn-outline">Отмена</button><button type="button" data-merge class="btn btn-primary" disabled>Объединить ${rows.length}</button></div>
+      </div>`;
+    const returnFocus = document.activeElement;
+    document.body.appendChild(dialog);
+    const target = dialog.querySelector('select'), confirm = dialog.querySelector('[data-confirm]');
+    const numberConfirm = dialog.querySelector('[data-number-confirm]'), merge = dialog.querySelector('[data-merge]'), errorField = dialog.querySelector('.nom-choice-error');
+    let busy = false;
+    const update = () => { merge.disabled = busy || !confirm.checked || Boolean(numberConfirm && !numberConfirm.checked); };
+    confirm.onchange = update;
+    if (numberConfirm) numberConfirm.onchange = update;
+    target.onchange = () => { confirm.checked = false; if (numberConfirm) numberConfirm.checked = false; update(); };
+    merge.onclick = async () => {
+      if (busy || merge.disabled) return;
+      const targetId = Number(target.value);
+      busy = true; errorField.hidden = true;
+      dialog.querySelectorAll('button, input, select').forEach(el => { el.disabled = true; });
+      try {
+        await App.apiJson('/invoices/merge-selected', { method: 'POST', body: { ids, target_id: targetId, confirm_different_numbers: info.differentNumbers && numberConfirm.checked } });
+      } catch (error) {
+        busy = false; errorField.hidden = false; errorField.textContent = error.message || 'Не удалось объединить накладные.';
+        dialog.querySelectorAll('button, input, select').forEach(el => { el.disabled = false; }); update(); return;
+      }
+      busy = false; dialog.close(); Invoices.clearSelection();
+      App.notify('Накладные объединены. Сверьте номер, итог и товары со сканами.', 'success');
+      App.navigate(`#/invoices/${targetId}`);
+    };
+    const close = () => { if (!busy) dialog.close(); };
+    dialog.querySelector('.nom-choice-close').onclick = close;
+    dialog.querySelector('[data-cancel]').onclick = close;
+    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    window.addEventListener('hashchange', close);
+    dialog.addEventListener('close', () => { window.removeEventListener('hashchange', close); dialog.remove(); returnFocus?.focus?.(); }, { once: true });
+    dialog.showModal(); target.focus();
+  },
   async open(id) {
     let current;
     try { current = (await App.apiJson(`/invoices/${Number(id)}`)).data; }

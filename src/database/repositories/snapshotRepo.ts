@@ -19,7 +19,7 @@ export type RestorableField = typeof RESTORABLE_HEADER_FIELDS[number];
 export interface InvoiceSnapshot {
   id: number;
   invoice_id: number;
-  kind: SnapshotKind;
+  kind: SnapshotKind | 'merge_baseline' | 'merge_recognized';
   invoice_number: string | null;
   invoice_date: string | null;
   total_sum: number | null;
@@ -92,7 +92,7 @@ export const snapshotRepo = {
   async list(invoiceId: number): Promise<Array<Omit<InvoiceSnapshot, 'items_json'>>> {
     return getDb().prepare(`
       SELECT id, invoice_id, kind, invoice_number, invoice_date, total_sum, vat_sum, supplier, supplier_inn, created_at
-        FROM invoice_snapshots WHERE invoice_id = ? ORDER BY id DESC LIMIT 50
+        FROM invoice_snapshots WHERE invoice_id = ? AND kind IN ('baseline', 'recognized') ORDER BY id DESC LIMIT 50
     `).all(invoiceId);
   },
 

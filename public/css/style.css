@@ -34,6 +34,10 @@
 .invoice-merge-preview h3 { font-size: 1rem; margin-bottom: 10px; }
 .invoice-merge-preview p, .invoice-merge-preview label { display: block; margin-bottom: 10px; }
 .invoice-merge-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.invoice-merge-selected-list { max-height: 220px; overflow: auto; margin: 16px 0; padding-left: 22px; font-size: 0.8125rem; line-height: 1.6; overflow-wrap: anywhere; }
+.invoice-merge-selected-list li { margin-bottom: 10px; }
+.invoice-merge-preview select { width: 100%; min-width: 0; padding: 10px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); font: inherit; }
+.invoice-merge-preview select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .nom-choice-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .nom-choice-header h2 { font-size: 1.3125rem; font-weight: 600; }
 .nom-choice-close { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 6px; background: var(--bg); color: var(--text-secondary); font-size: 1.5rem; cursor: pointer; flex-shrink: 0; }

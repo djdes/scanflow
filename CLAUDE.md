@@ -231,6 +231,7 @@ First start with empty `users` table prints a one-time random admin password to 
 | `POST /api/auth/login` | rate-limited (20/5min) | login → returns `api_key` |
 | `POST /api/auth/register-email` | rate-limited | регистрация по email; без `pd_consent: true` — 400 (правило 45) |
 | `GET/POST /api/invoices/*` | `X-API-Key` | list, detail, send-to-1C, confirm, reset, items PATCH, etc. |
+| `POST /api/invoices/merge-selected` (`{ids, target_id, confirm_different_numbers?}`) | `X-API-Key`, только своя компания | Ручное объединение 2–20 выбранных фото-накладных одной транзакцией. Разные номера разрешаются только при явном `confirm_different_numbers: true`; автоматическое объединение и парный API сохраняют запрет. Даты/ИНН должны совпадать, оплата/отправка в 1С/согласование блокируют действие. Кнопка «Объединить» в панели выбранных; номер основной карточки сохраняется, итоги не складываются. |
 | `GET /api/invoices/pending` | `X-API-Key` | called by 1C external processing |
 | `POST /api/invoices/:id/confirm` | `X-API-Key` | called by 1C after creating document |
 | `GET/POST /api/mappings/*` | `X-API-Key` | nomenclature mapping CRUD |

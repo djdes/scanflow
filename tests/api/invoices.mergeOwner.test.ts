@@ -12,7 +12,7 @@ vi.mock('../../src/database/db', () => ({
 }));
 vi.mock('../../src/watcher/fileWatcher', () => ({ FileWatcher: class {} }));
 vi.mock('../../src/database/repositories/editLogRepo', () => ({ logEdit: vi.fn(), editLogRepo: {} }));
-vi.mock('../../src/services/manualInvoiceMerge', () => ({ mergeInvoicePages: vi.fn(async () => ({ files: 'p1.jpg,p2.jpg' })), ManualMergeError: class extends Error {} }));
+vi.mock('../../src/services/manualInvoiceMerge', () => ({ mergeInvoicePages: vi.fn(async () => ({ files: 'p1.jpg,p2.jpg' })), mergeSelectedInvoicePages: vi.fn(), ManualMergeError: class extends Error {} }));
 vi.mock('../../src/database/repositories/invoiceRepo', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/database/repositories/invoiceRepo')>();
   return {
@@ -26,7 +26,7 @@ vi.mock('../../src/database/repositories/invoiceRepo', async (importOriginal) =>
 
 import invoicesRouter from '../../src/api/routes/invoices';
 import { invoiceRepo } from '../../src/database/repositories/invoiceRepo';
-import { mergeInvoicePages } from '../../src/services/manualInvoiceMerge';
+import { mergeInvoicePages, mergeSelectedInvoicePages } from '../../src/services/manualInvoiceMerge';
 
 const repo = vi.mocked(invoiceRepo);
 const invoices: Record<number, Record<string, unknown>> = {
@@ -81,5 +81,23 @@ describe('POST /api/invoices/:id/merge-into/:targetId — владелец пр�
     const res = await request(app()).post('/api/invoices/2/merge-into/4');
     expect(res.status).toBe(200);
     expect(mergeInvoicePages).toHaveBeenCalledWith(2, 4, 2);
+  });
+});
+
+describe('POST /api/invoices/merge-selected — validation', () => {
+  it.each([
+    {}, { ids: [2], target_id: 2 }, { ids: [2, 2], target_id: 2 },
+    { ids: [2, 4], target_id: 9 }, { ids: ['2', 4], target_id: 4 },
+    { ids: [2, -4], target_id: 2 }, { ids: [2, 4], target_id: 4, confirm_different_numbers: 'true' },
+    { ids: Array.from({ length: 21 }, (_, i) => i + 1), target_id: 1 },
+  ])('rejects invalid selection %j before calling the service', async body => {
+    const response = await request(app()).post('/api/invoices/merge-selected').send(body);
+    expect(response.status).toBe(400);
+    expect(mergeSelectedInvoicePages).not.toHaveBeenCalled();
+  });
+  it('passes the authenticated owner and explicit confirmation to the atomic service', async () => {
+    const response = await request(app()).post('/api/invoices/merge-selected').send({ ids: [2, 4], target_id: 4, confirm_different_numbers: true });
+    expect(response.status).toBe(200);
+    expect(mergeSelectedInvoicePages).toHaveBeenCalledWith([2, 4], 4, 2, true);
   });
 });
