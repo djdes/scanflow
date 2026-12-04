@@ -5,6 +5,7 @@ import { logger } from '../utils/logger';
 import { config } from '../config';
 import { preprocessInvoiceImage } from './imagePreprocess';
 import { mergeStructuredPageText } from './mergeStructuredPages';
+import { removeVerifiedRepeatedRows } from './repeatedRows';
 
 export interface ApiAnalyzerResult {
   success: boolean;
@@ -582,7 +583,8 @@ async function callStructured(p: StructuredCallParams): Promise<ApiAnalyzerResul
     if (!text) {
       return { success: false, error: `${who}: no text in response` };
     }
-    const parsed = normalizeStructuredResponse(text, p.label);
+    const response = normalizeStructuredResponse(text, p.label);
+    const parsed = response && removeVerifiedRepeatedRows(response);
     if (!parsed) {
       return { success: false, error: `${who}: failed to parse structured JSON`, rawText: text };
     }
@@ -591,7 +593,7 @@ async function callStructured(p: StructuredCallParams): Promise<ApiAnalyzerResul
       itemsCount: parsed.items.length,
       totalSum: parsed.total_sum,
     });
-    return { success: true, data: parsed, rawText: text };
+    return { success: true, data: parsed, rawText: parsed === response ? text : JSON.stringify(parsed) };
   } catch (err) {
     if (err instanceof AiUnavailableError) throw err;
     const msg = (err as Error).message;
