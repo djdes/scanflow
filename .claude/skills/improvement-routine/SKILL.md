@@ -50,6 +50,7 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17, ждёт решения) |
 | scanflow | Dependabot (#15), gitleaks (#8), npm audit (#6, #9) — ждут решения |
 | yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
+| HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
@@ -73,7 +74,11 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 - **yesbeatru**: ~~`Product` + `Offer`~~ (уже есть с 10.09); осталось `ItemList` в каталоге и `MusicRecording` (BPM, длительность) в карточке трека (цена, BPM, длительность) —
   витрина в Google/Яндексе; `ItemList` в каталоге. Выкладка — двумя PR (main + prod).
 - **TasksFlow**: прайс-якорь «за сотрудника в месяц». (`HowTo` не делать: Google убрал этот расширенный сниппет в 2023.)
-- **HASSR-Online**: аудит Core Web Vitals лендинга (LCP-картинка с `fetchpriority=high`, `font-display`).
+- **HASSR-Online**: аудит Core Web Vitals лендинга (LCP-картинка с `fetchpriority=high`, `font-display`). Сделано частично:
+  JS кабинета с главной убран (#370). Осталось: HTML главной ~580 КБ (RSC-данные дублируют разметку), 6 CSS по ~440 КБ.
+- ~~**yesbeatru**: `ItemList` с адресами `/products/…` в каталоге~~ — не делать: `robots.txt` закрывает `/products/`
+  (`Disallow: /products/`), карточки товаров роботу недоступны. По той же причине JSON-LD `Product` на странице товара
+  поиск не видит — это вопрос владельцу, а не PR.
 - Финансы везде: годовая оплата со скидкой (если в биллинге есть `months: 12`) — показать экономию на лендинге.
 - Визуал: прогнать скилл [`heydamir/unslop`](https://github.com/heydamir/unslop) по одной странице
   и взять только 2–3 правки, совместимые с дизайн-системой репозитория.
@@ -118,6 +123,9 @@ Telegram/WhatsApp/VK без превью (так найден TasksFlow #17). З
 контейнера не открылись scanflow.ru, wesetup.ru и yesbeat.ru (len=0), projectsflow.ru — через раз.
 Нужен еженедельный workflow `seo-probe.yml` (curl: код главной, неизвестного пути, robots,
 sitemap, llms.txt, canonical, og:image) с отчётом в summary; рутина читает итог через `actions_list`.
+«Чужой» JS на публичных страницах — `bash bundle-audit.sh` (рядом): число и вес скриптов главной, флаг на файлы с
+`(dashboard)`/`cabinet`/`admin` в пути (так найден HASSR-Online #370, 344 КБ кабинета на главной wesetup.ru). Модуль из
+RSC-данных Next опознаётся по номеру: `grep -oE '[,{]<id>:.{0,300}'` в чанках из его списка.
 Иконки — частая дыра: `apple-touch-icon` на SVG (iPhone не покажет), нет `/favicon.ico` (404), в манифесте нет PNG
 192/512 (Android не предложит установить), у `Organization` нет `logo` (так найден OrdersFlow #16). Проверка по
 коду, без прода: `grep -rn 'apple-touch-icon\|"icons"' --include=*.html --include=*.webmanifest --include=*.ts` во всех
