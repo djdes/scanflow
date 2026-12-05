@@ -25,6 +25,8 @@ describe('SEO routes', () => {
     expect(res.headers['content-type']).toMatch(/text\/plain/);
     expect(res.text).toContain('Sitemap: https://scanflow.ru/sitemap.xml');
     expect(res.text).toContain('Disallow: /api/');
+    // Яндекс склеивает адреса с метками рекламы и ysclid с чистым адресом
+    expect(res.text).toMatch(/^Clean-param: .*\butm_source\b.*\byclid\b.*\bysclid\b.* \/$/m);
   });
 
   it('GET /sitemap.xml returns 200 application/xml with home and blog entries', async () => {
