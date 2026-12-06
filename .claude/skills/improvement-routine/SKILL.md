@@ -52,6 +52,8 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
+| ProjectsFlow | `/favicon.ico` (был 404), логотип `Organization`/`publisher` — PNG 512 вместо SVG/og.png, `BreadcrumbList` у статей (06.12, #140) |
+| TasksFlow | `/favicon.ico` (был 404) (06.12, #25) |
 | scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12; у HASSR и OrdersFlow было) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
@@ -143,6 +145,10 @@ sitemap scanflow и OrdersFlow.
 RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходникам всех репозиториев, сеть не нужна. Пустая клетка
 там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
 не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
+Иконки из SVG без ручной работы — `node svg-icons.mjs <знак.svg> <папка>` (рядом): Chromium рисует 16/32/48/512,
+`convert` собирает ICO (у ImageMagick в облаке нет SVG-делегата). Строка `favicon.ico` в `seo-parity.sh` ищет файл,
+а не текст: так 06.12 найдены 404 на `/favicon.ico` у ProjectsFlow и TasksFlow. Логотип в JSON-LD — только квадратный
+растр ≥112 px: `grep -rn "logo" --include=*.astro --include=*.ts | grep -E "svg|og\.png"` = находка.
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
