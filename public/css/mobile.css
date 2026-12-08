@@ -417,6 +417,14 @@ html[data-text] .m-back:not([hidden]) ~ .m-brand span { display: none; }
 }
 .m-seg__item[data-view="ready"] span:not(:empty) { background: var(--m-green-bg); color: var(--m-green); }
 .m-seg__item.is-active { background: var(--m-card); box-shadow: var(--m-shadow); color: var(--m-primary); }
+/* Тёмная тема: карточка (#1f1f1f) темнее подложки (#2b2b29) — выбранная вкладка выглядела
+   провалом без границы. Как у системного переключателя — светлее подложки, текст светло-синий
+   (контраст 6:1; --m-primary на этом фоне — лишь 3,4:1). */
+@media (prefers-color-scheme: dark) {
+  .m-seg__item.is-active { background: #3b3b38; color: var(--m-blue); }
+}
+/* Чёткий контраст: выбранная вкладка — с рамкой цвета текста в обеих темах. */
+:root[data-contrast="high"] .m-seg__item.is-active { box-shadow: inset 0 0 0 2px var(--m-text); }
 
 /* ── Накладная ─────────────────────────────────────────────────────── */
 #m-invoice { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
