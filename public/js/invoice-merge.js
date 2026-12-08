@@ -1,6 +1,6 @@
 /* global App, Invoices */
 const InvoiceMerge = {
-  label(row) { return `${row.invoice_number ? '№ ' + row.invoice_number : 'Без номера'} · #${row.id}`; },
+  label(row) { return `${row.invoice_number ? '№\u00a0' + row.invoice_number : 'Без номера'} · #${row.id}`; },
   compatible(a, b) {
     const number = v => String(v || '').replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
     return a.id !== b.id && !App.isXmlInvoice(b) && !b.duplicate_of && b.status !== 'duplicate'
@@ -38,11 +38,11 @@ const InvoiceMerge = {
     const preferred = rows.reduce((a, b) => this.preferredTarget(a, b));
     dialog.innerHTML = `<div class="nom-choice-header"><h2 id="merge-selected-title">Объединить выбранные накладные</h2><button type="button" class="nom-choice-close" aria-label="Закрыть">×</button></div>
       <p class="nom-choice-source">Фотографии и все строки товаров сохранятся в одной карточке. Старые ссылки будут открывать её.</p>
-      <ul class="invoice-merge-selected-list">${rows.map(row => `<li><strong>${App.esc(this.label(row))}</strong><br>${App.esc(row.supplier || 'Без поставщика')} · ${App.esc(App.formatDate(row.invoice_date) || 'Без даты')} · ${App.formatMoney(row.total_sum)} ₽</li>`).join('')}</ul>
+      <ul class="invoice-merge-selected-list">${rows.map(row => `<li><strong>${App.esc(this.label(row))}</strong><br>${App.esc(row.supplier || 'Без поставщика')} · ${App.esc(App.formatDate(row.invoice_date) || 'Без даты')} · ${App.formatMoney(row.total_sum)}&nbsp;₽</li>`).join('')}</ul>
       <div class="invoice-merge-preview">
         <label for="merge-selected-target">Какую карточку и номер оставить</label>
         <select id="merge-selected-target">${rows.map(row => `<option value="${row.id}"${row.id === preferred.id ? ' selected' : ''}>${App.esc(this.label(row))}</option>`).join('')}</select>
-        <p>Итог по документу: ${App.formatMoney(info.total)} ₽. Суммы страниц не складываются. После объединения сверьте итог и товары со сканами.</p>
+        <p>Итог по документу: ${App.formatMoney(info.total)}&nbsp;₽. Суммы страниц не складываются. После объединения сверьте итог и товары со сканами.</p>
         ${info.differentNumbers ? '<p class="nom-choice-warning">Распознанные номера различаются. Оставим номер выбранной основной карточки.</p><label><input type="checkbox" data-number-confirm> На фото один документ, разные номера — ошибка распознавания</label>' : ''}
         <label><input type="checkbox" data-confirm> Это страницы одной накладной</label>
         <p class="nom-choice-error" role="alert" hidden></p>
@@ -100,12 +100,12 @@ const InvoiceMerge = {
     const preview = dialog.querySelector('.invoice-merge-preview'), errorField = dialog.querySelector('.nom-choice-error'), status = dialog.querySelector('.nom-choice-status');
     let busy = false, version = 0, selected = null, target = null;
     const showError = error => { errorField.hidden = false; errorField.textContent = error.message || String(error); };
-    const describe = row => `<strong>${App.esc(this.label(row))}</strong><small>${App.esc(row.supplier || 'Без поставщика')} · ${App.esc(App.formatDate(row.invoice_date) || 'Без даты')} · ${App.formatMoney(row.total_sum)} ₽</small>`;
+    const describe = row => `<strong>${App.esc(this.label(row))}</strong><small>${App.esc(row.supplier || 'Без поставщика')} · ${App.esc(App.formatDate(row.invoice_date) || 'Без даты')} · ${App.formatMoney(row.total_sum)}&nbsp;₽</small>`;
     const showPreview = () => {
       const source = target.id === current.id ? selected : current;
       const sent = [current, selected].some(row => row.status === 'sent_to_1c' || row.approved_for_1c);
       preview.hidden = false;
-      preview.innerHTML = `<h3>После объединения</h3><p>Основная карточка: <strong>${App.esc(this.label(target))}</strong></p><p>Страницы и товары из ${App.esc(this.label(source))} перейдут в неё. Ссылка на исходную карточку будет вести на объединённый документ.</p><p>Итог по документу: ${App.formatMoney(Math.max(Number(current.total_sum || 0), Number(selected.total_sum || 0)))} ₽. Суммы страниц не складываются; итог нужно сверить со сканом.</p>${sent ? '<p class="nom-choice-warning">Один документ уже отправлен или ожидает отправки в 1С. Изменения в ScanFlow не исправят созданные документы в 1С — проверьте их отдельно.</p>' : ''}<label><input type="checkbox" data-confirm> Это страницы одной накладной</label><div class="invoice-merge-actions"><button type="button" data-swap class="btn btn-outline">Сменить основную карточку</button><button type="button" data-merge class="btn btn-primary" disabled>Объединить</button></div>`;
+      preview.innerHTML = `<h3>После объединения</h3><p>Основная карточка: <strong>${App.esc(this.label(target))}</strong></p><p>Страницы и товары из ${App.esc(this.label(source))} перейдут в неё. Ссылка на исходную карточку будет вести на объединённый документ.</p><p>Итог по документу: ${App.formatMoney(Math.max(Number(current.total_sum || 0), Number(selected.total_sum || 0)))}&nbsp;₽. Суммы страниц не складываются; итог нужно сверить со сканом.</p>${sent ? '<p class="nom-choice-warning">Один документ уже отправлен или ожидает отправки в 1С. Изменения в ScanFlow не исправят созданные документы в 1С — проверьте их отдельно.</p>' : ''}<label><input type="checkbox" data-confirm> Это страницы одной накладной</label><div class="invoice-merge-actions"><button type="button" data-swap class="btn btn-outline">Сменить основную карточку</button><button type="button" data-merge class="btn btn-primary" disabled>Объединить</button></div>`;
       const merge = preview.querySelector('[data-merge]');
       preview.querySelector('[data-confirm]').onchange = event => { merge.disabled = !event.target.checked; };
       preview.querySelector('[data-swap]').onclick = () => { target = target.id === current.id ? selected : current; showPreview(); };
