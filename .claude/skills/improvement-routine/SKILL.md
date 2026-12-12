@@ -56,6 +56,7 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | ProjectsFlow, TasksFlow | RSS блога `/blog/rss.xml` + `rel=alternate` в `<head>` (ProjectsFlow #138, TasksFlow #24 — 05.12, ждут решения) |
 | ProjectsFlow | `/favicon.ico` (был 404), логотип `Organization`/`publisher` — PNG 512 вместо SVG/og.png, `BreadcrumbList` у статей (06.12, #140) |
 | TasksFlow | `/favicon.ico` (был 404) (06.12, #25) |
+| OrdersFlow | шрифты с нашего домена вместо Google Fonts, заголовки Manrope вместо Space Grotesk без кириллицы (#35, 10.12) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
@@ -172,6 +173,11 @@ RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходника�
 а `FAQPage` в JSON-LD нет (так найден TasksFlow #26: FAQ на главной был, разметки — только у статей блога).
 Шире — правило «одна функция на текст»: ответ, который виден человеку и уходит в разметку или `/llms.txt`,
 собирается одной функцией, иначе цена в сниппете разъедется с ценой на странице.
+Шрифты без кириллицы — `bash font-audit.sh` (рядом): по каждой ссылке Google Fonts в исходниках спрашивает у Google CSS
+и ищет подмножество `/* cyrillic */`. Шрифт без кириллицы в заголовках = в одной строке два шрифта (буквы — запасной,
+цифры и латиница — сам шрифт); так найден OrdersFlow #35 (Space Grotesk). На 10.12 остались: yesbeatru `Kanit` и
+`Droid Sans` (`404.html`), scanflow `Outfit` (`tools/hero-video`, не сайт) — мелочь, но первая страница yesbeatru 404 —
+кандидат. Чинить — самохостингом (`@fontsource-variable`, образец — OrdersFlow `public/fonts.css` + `scripts/smoke-fonts.mts`).
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
