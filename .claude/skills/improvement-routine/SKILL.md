@@ -54,6 +54,8 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
 | scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12, слиты; у HASSR и OrdersFlow было) |
 | ProjectsFlow, TasksFlow | RSS блога `/blog/rss.xml` + `rel=alternate` в `<head>` (ProjectsFlow #138, TasksFlow #24 — 05.12, ждут решения) |
+| ProjectsFlow | `/favicon.ico` (был 404), логотип `Organization`/`publisher` — PNG 512 вместо SVG/og.png, `BreadcrumbList` у статей (06.12, #140) |
+| TasksFlow | `/favicon.ico` (был 404) (06.12, #25) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
@@ -146,6 +148,10 @@ RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходника�
 там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
 не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
 Очередь идей в машинном виде — `ideas.yml` рядом (репозиторий, приём, приоритет визуал/SEO/финансы, статус `todo|pr #N|merged|rejected`, образец): рутина берёт верхнюю `todo`, письмо показывает очередь, а владелец может переставить строки прямо в GitHub — вместо прозы в «Идеи, ещё не сделанные», где вычёркивание вручную расходится с `ledger.mjs` (предложено 05.12).
+Иконки из SVG без ручной работы — `node svg-icons.mjs <знак.svg> <папка>` (рядом): Chromium рисует 16/32/48/512,
+`convert` собирает ICO (у ImageMagick в облаке нет SVG-делегата). Строка `favicon.ico` в `seo-parity.sh` ищет файл,
+а не текст: так 06.12 найдены 404 на `/favicon.ico` у ProjectsFlow и TasksFlow. Логотип в JSON-LD — только квадратный
+растр ≥112 px: `grep -rn "logo" --include=*.astro --include=*.ts | grep -E "svg|og\.png"` = находка.
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
