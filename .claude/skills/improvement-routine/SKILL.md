@@ -17,6 +17,9 @@ for d in */; do (cd "$d" && git fetch --all --prune -q && echo "$d $(git rev-lis
 node scanflow/.claude/skills/improvement-routine/ledger.mjs --days 30
 ```
 
+Затем в scanflow на ветке дня — `bash .claude/skills/improvement-routine/merge-routine-prs.sh`: все открытые PR этой
+рутины вливаются в неё, и владелец сливает один PR вместо стопки конфликтующих (см. п. 5, 12.12).
+
 `ledger.mjs` — журнал: открытые PR (ждут решения владельца) и закрытые/слитые за
 период, без Dependabot. **Не предлагай то, что уже есть в журнале** — ни открытым,
 ни слитым, ни закрытым (закрытый = владелец отказался).
@@ -57,18 +60,21 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | ProjectsFlow | `/favicon.ico` (был 404), логотип `Organization`/`publisher` — PNG 512 вместо SVG/og.png, `BreadcrumbList` у статей (06.12, #140) |
 | TasksFlow | `/favicon.ico` (был 404) (06.12, #25) |
 | OrdersFlow | шрифты с нашего домена вместо Google Fonts, заголовки Manrope вместо Space Grotesk без кириллицы (#35, 10.12) |
+| yesbeatru | `Content-Signal` и `Clean-param` в robots.txt + `robots.txt` в списке выкладки, тест `tests/seo/robots.php` (#892 → main, #893 → prod, 12.12, ждут решения) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
 ### Ждут слияния (не повторять)
 
-Смотри `ledger.mjs` (открытые PR). На 05.12: RSS блога — ProjectsFlow #138, TasksFlow #24.
+Смотри `ledger.mjs` (открытые PR). На 12.12: ProjectsFlow #138 #140 #153 #154, TasksFlow #24 #25 #26, OrdersFlow #35 #36, yesbeatru #892 #893.
 
 ### Идеи, ещё не сделанные (бери сверху, вычёркивай)
 
-- **yesbeatru**: в `robots.txt` нет строки `Sitemap:` (карта — `/sitemap.xml`). Не делать вслепую: `robots.txt`
-  нет в `.github/prod-deploy-files.txt`, что лежит на проде — неизвестно (из облака yesbeat.ru не открывается),
-  а один `robots.txt` отдаётся на нескольких доменах. Там же `yandex.php` пишет дату YML как `H:m` (месяц вместо
+- **yesbeatru**: в `robots.txt` нет строки `Sitemap:` (карта — `/sitemap.xml`). 12.12 сверено: боевой `robots.txt`
+  совпадает с `main`, в список выкладки добавлен (#892/#893). Но `sitemap.php` строит карту по `HTTP_HOST`, а
+  `robots.txt` общий для всех доменов мультисайта — статичная строка `Sitemap: https://yesbeat.ru/…` отправит роботов
+  чужого домена в карту yesbeat. Нужен `robots.php` по домену + правило nginx в FastPanel (выкладка его не переносит) —
+  вопрос владельцу, не PR. Там же `yandex.php` пишет дату YML как `H:m` (месяц вместо
   минут) — тоже не в списке выкатки. Сначала сверка прода (`prod-drift-check`), потом PR в `main` + `prod`.
 
 - ~~**scanflow**: JSON-LD главной и статей~~ — уже есть (`SoftwareApplication`, `FAQPage`, `BlogPosting`). Цена «0 ₽, открытая бета»
@@ -178,6 +184,10 @@ RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходника�
 цифры и латиница — сам шрифт); так найден OrdersFlow #35 (Space Grotesk). На 10.12 остались: yesbeatru `Kanit` и
 `Droid Sans` (`404.html`), scanflow `Outfit` (`tools/hero-video`, не сайт) — мелочь, но первая страница yesbeatru 404 —
 кандидат. Чинить — самохостингом (`@fontsource-variable`, образец — OrdersFlow `public/fonts.css` + `scripts/smoke-fonts.mts`).
+Одна ветка вместо стопки PR рутины — `bash merge-routine-prs.sh` (рядом) в начале захода: вливает все открытые
+PR «Рутина «тренды → предложения»» в ветку дня и объединяет конфликтующие строки SKILL.md. Каждый заход дописывает
+одни и те же места (таблица, п. 5), и к 12.12 висело пять PR (#71–#76), которые после слияния любого одного
+становились красными. Письмо говорит «слить один #N, остальные закрыть — вошли в него» (предложено 12.12).
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
