@@ -95,6 +95,8 @@
 .assistant-api-help p { line-height: 1.7; margin-top: 10px; }
 #profile-product-assistant input:not([type=checkbox]) { width: 100%; min-width: 0; }
 #profile-product-assistant .form-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* 320 px + «Аа» крупно: «Сохранить подключение» в одну строку вылезала за карточку — переносим подпись. */
+#profile-product-assistant .form-actions .btn { max-width: 100%; white-space: normal; text-align: center; }
 #profile-product-assistant label.pa-enabled { display: flex; align-items: flex-start; gap: 8px; font-weight: 500; cursor: pointer; }
 #profile-product-assistant label.pa-enabled input { margin-top: 2px; flex: 0 0 auto; }
 /* .btn задаёт display: inline-flex и перебивает атрибут hidden: кнопка «Удалить подключение»
@@ -2078,6 +2080,7 @@ tr.inv-visited:hover td { opacity: 1; }
 .onec-paste-panel { margin-top: 13px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
 .onec-paste-panel summary { color: var(--text); font-size: 0.8125rem; font-weight: 700; cursor: pointer; }
 .onec-paste-panel p { margin: 10px 0 8px; color: var(--text-tertiary); font-size: 0.75rem; }
+.onec-paste-panel .btn { max-width: 100%; white-space: normal; text-align: center; } /* 320 px: «Загрузить вставленную таблицу» шла за рамку панели */
 .onec-paste-panel textarea { width: 100%; min-height: 112px; margin-bottom: 8px; padding: 10px; resize: vertical; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text); font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .onec-import-result { display: grid; gap: 3px; margin-top: 12px; padding: 11px 13px; border-radius: 10px; font-size: 0.75rem; }
 .onec-import-result.is-success { background: color-mix(in srgb, #25a766 12%, var(--card)); color: #188a52; }
@@ -2903,7 +2906,8 @@ tr.inv-visited:hover td { opacity: 1; }
   color: var(--text);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
+  flex-wrap: wrap; /* «СРОЧНО» переносится под длинное название, а не за край карточки (320 px, крупный текст) */
   line-height: 1.3;
 }
 
@@ -6247,7 +6251,10 @@ button.ic-tag { cursor: pointer; }
   .ics-row > :nth-child(n+3) { display: none; }
 }
 /* Пока внизу висит панель массовых действий, конец списка (пагинация) не прячется под ней. */
-body.has-bulk-bar #app-main { padding-bottom: 96px; }
+body.has-bulk-bar #app-main { padding-bottom: var(--bulk-bar-space, 96px); }
+/* Плашка «Приложение для телефона» (z-index выше панели) закрывала панель выбранных накладных:
+   на 390 px были видны только «Объединить» и «→ 1С», «Удалить» и «Снять выделение» — под ней. */
+body.has-bulk-bar .app-nudge { display: none; }
 
 /* Вкладки страниц под одним пунктом меню (App.renderSectionTabs, 2026-11-17):
    Аналитика, Номенклатура, Настройки, Профиль. */
