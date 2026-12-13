@@ -467,6 +467,7 @@ const Invoices = {
     document.body.classList.toggle('has-bulk-bar', n > 0 && listShown);
     if (n === 0) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
     bar.style.display = '';
+    this._watchBulkBarHeight(bar);
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Действия с выбранными накладными');
 
@@ -494,6 +495,21 @@ const Invoices = {
       <button class="btn btn-outline btn-sm bulk-danger" onclick="Invoices.bulkDelete(event)">Удалить</button>
       <button class="btn btn-outline btn-sm" onclick="Invoices.clearSelection()">Снять выделение</button>
       ${hint}`;
+  },
+
+  // На телефоне панель переносится в 3–4 строки (до ~200 px): постоянного отступа 96 px не
+  // хватало, и последняя накладная списка (галочка, «⋯») навсегда оставалась под панелью.
+  // Отступ снизу у списка = настоящая высота панели + её зазор от края экрана.
+  _watchBulkBarHeight(bar) {
+    const apply = () => {
+      if (!bar.offsetHeight) return;
+      document.body.style.setProperty('--bulk-bar-space', `${Math.ceil(bar.offsetHeight) + 36}px`);
+    };
+    if (!this._bulkBarObserver && typeof ResizeObserver !== 'undefined') {
+      this._bulkBarObserver = new ResizeObserver(apply);
+      this._bulkBarObserver.observe(bar);
+    }
+    apply();
   },
 
   async bulkMerge(ev) {
