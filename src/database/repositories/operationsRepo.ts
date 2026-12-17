@@ -6,6 +6,12 @@ function ownerSql(alias: string, ownerUserId: number | null): { clause: string; 
     : { clause: `${alias}.owner_user_id = ?`, params: [ownerUserId] };
 }
 
+// Платёж не оплачен: платёжки нет или она не исполнена. Исполнение банк сообщает в
+// sber_payments.bank_status (IMPLEMENTED), а sp.status — наш статус отправки («created»),
+// поэтому без bank_status оплаченная накладная считалась просроченным долгом.
+const UNPAID_PAYMENT_SQL = `(sp.id IS NULL OR (LOWER(sp.status) NOT IN ('paid', 'executed', 'completed', 'success')
+                                  AND COALESCE(sp.bank_status, '') <> 'IMPLEMENTED'))`;
+
 export interface ExceptionRow {
   id: number;
   invoice_number: string | null;
@@ -38,6 +44,8 @@ export interface ReconciliationRow {
   total_sum: number | null;
   payment_id: number | null;
   payment_status: string | null;
+  payment_bank_status: string | null;
+  paid_externally: number;
   payment_amount: number | null;
   payment_number: string | null;
   payment_created_at: string | null;
@@ -131,7 +139,8 @@ export const operationsRepo = {
     const owner = ownerSql('i', ownerUserId);
     return getDb().prepare(`
       SELECT i.id AS invoice_id, i.invoice_number, i.invoice_date, i.supplier,
-             i.total_sum, sp.id AS payment_id, sp.status AS payment_status,
+             i.total_sum, sp.id AS payment_id, sp.status AS payment_status, sp.bank_status AS payment_bank_status,
+             i.paid_externally,
              sp.amount AS payment_amount, sp.sber_payment_number AS payment_number,
              sp.created_at AS payment_created_at,
              bs.id AS statement_id, bs.operation_date AS statement_date,
@@ -181,7 +190,7 @@ export const operationsRepo = {
                             AND DATE_ADD(STR_TO_DATE(i.invoice_date, '%Y-%m-%d'), INTERVAL COALESCE(s.payment_terms_days, 7) DAY) < CURDATE()
                             AND i.paid_externally = 0
                             AND bs.id IS NULL
-                            AND (sp.id IS NULL OR LOWER(sp.status) NOT IN ('paid', 'executed', 'completed', 'success'))
+                            AND ${UNPAID_PAYMENT_SQL}
                       THEN 1 ELSE 0 END) AS overdue,
              MAX(i.created_at) AS last_invoice_at
         FROM invoices i
@@ -235,7 +244,7 @@ export const operationsRepo = {
            AND i.total_sum IS NOT NULL
            AND i.paid_externally = 0
            AND NOT EXISTS (SELECT 1 FROM bank_statement_entries bs WHERE bs.matched_invoice_id = i.id)
-           AND (sp.id IS NULL OR LOWER(sp.status) NOT IN ('paid', 'executed', 'completed', 'success'))
+           AND ${UNPAID_PAYMENT_SQL}
       ) obligations
     `).get<{ overdue: number; days7: number; days30: number; days90: number; later: number; outstanding: number }>(...owner.params);
     const historical = await getDb().prepare(`
@@ -269,7 +278,7 @@ export const operationsRepo = {
          AND i.total_sum IS NOT NULL
          AND i.paid_externally = 0
          AND NOT EXISTS (SELECT 1 FROM bank_statement_entries bs WHERE bs.matched_invoice_id = i.id)
-         AND (sp.id IS NULL OR LOWER(sp.status) NOT IN ('paid', 'executed', 'completed', 'success'))
+         AND ${UNPAID_PAYMENT_SQL}
        ORDER BY due_date
     `).all<{ id: number; total_sum: number; payment_hold_reason: string | null; due_date: string | null }>(...owner.params);
     const heldRows = obligations.filter(row => !!row.payment_hold_reason);
@@ -330,7 +339,7 @@ export const operationsRepo = {
     const coverage = await getDb().prepare(`
       SELECT COUNT(*) AS total,
              SUM(CASE WHEN EXISTS (SELECT 1 FROM bank_statement_entries bs WHERE bs.matched_invoice_id = i.id)
-                       OR EXISTS (SELECT 1 FROM sber_payments sp WHERE sp.invoice_id = i.id AND LOWER(sp.status) IN ('paid','executed','completed','success'))
+                       OR EXISTS (SELECT 1 FROM sber_payments sp WHERE sp.invoice_id = i.id AND (LOWER(sp.status) IN ('paid','executed','completed','success') OR sp.bank_status = 'IMPLEMENTED'))
                       THEN 1 ELSE 0 END) AS reconciled
         FROM invoices i
        WHERE ${owner.clause} AND i.status NOT IN ('error', 'failed', 'duplicate') AND i.duplicate_of IS NULL

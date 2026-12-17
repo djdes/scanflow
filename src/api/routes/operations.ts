@@ -19,6 +19,7 @@ import { supplierRepo } from '../../database/repositories/supplierRepo';
 import { lookupPartyByInn, DadataNotConfiguredError } from '../../sber/dadata';
 import { approvalDelegateRepo } from '../../database/repositories/approvalDelegateRepo';
 import { userRepo } from '../../database/repositories/userRepo';
+import { bankStatusKind } from '../../sber/payments';
 
 const router = Router();
 const statementUpload = multer({ ...MULTIPART_UTF8, storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -57,8 +58,13 @@ function exceptionReasons(row: ExceptionRow, settings: AutomationSettings): stri
   return reasons;
 }
 
-function classifyPayment(row: ReconciliationRow): { code: string; label: string; tone: string } {
+export function classifyPayment(row: ReconciliationRow): { code: string; label: string; tone: string } {
   if (row.statement_id) return { code: 'paid', label: 'Оплачено по банковской выписке', tone: 'success' };
+  if (row.paid_externally) return { code: 'paid', label: 'Оплачено вне сервиса', tone: 'success' };
+  // Исполнение платёжки банк сообщает в bank_status; sp.status — наш статус отправки («created»).
+  const bankKind = bankStatusKind(row.payment_bank_status);
+  if (row.payment_id && bankKind === 'paid') return { code: 'paid', label: 'Оплачено', tone: 'success' };
+  if (row.payment_id && bankKind === 'failed') return { code: 'failed', label: 'Ошибка платежа', tone: 'danger' };
   const status = (row.payment_status || '').toLowerCase();
   const amountMismatch = row.payment_amount != null && row.total_sum != null
     && Math.abs(row.payment_amount - row.total_sum) > 1;

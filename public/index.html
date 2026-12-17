@@ -72,6 +72,97 @@
     }
   }
   </script>
+  <!-- PROMO-LD:START -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    "name": "Видеообзор ScanFlow: накладные в 1С без ручного ввода",
+    "description": "Как ScanFlow превращает фото бумажной накладной в приходную в 1С:УНФ: распознавание, проверка сумм, подбор позиций из справочника 1С, сверка со сканом, черновик платёжки в СберБизнесе и уведомления в Telegram.",
+    "thumbnailUrl": [
+      "https://scanflow.ru/promo/scanflow-overview.jpg?v=0bd03917b0",
+      "https://scanflow.ru/promo/scanflow-overview.webp?v=32203d2cf7"
+    ],
+    "uploadDate": "2026-12-17T12:00:00+03:00",
+    "duration": "PT2M3S",
+    "contentUrl": "https://scanflow.ru/promo/scanflow-overview.mp4?v=b473a197ce",
+    "inLanguage": "ru",
+    "publisher": {
+      "@type": "Organization",
+      "name": "ScanFlow",
+      "logo": {
+        "@type": "ImageObject",
+        "url": "https://scanflow.ru/icon-512.png"
+      }
+    },
+    "hasPart": [
+      {
+        "@type": "Clip",
+        "name": "О сервисе",
+        "startOffset": 0,
+        "endOffset": 12,
+        "url": "https://scanflow.ru/?t=0#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Фото накладной",
+        "startOffset": 12,
+        "endOffset": 26,
+        "url": "https://scanflow.ru/?t=12#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Распознавание",
+        "startOffset": 26,
+        "endOffset": 40,
+        "url": "https://scanflow.ru/?t=26#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Проверка сумм",
+        "startOffset": 40,
+        "endOffset": 56,
+        "url": "https://scanflow.ru/?t=40#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Товары из 1С",
+        "startOffset": 56,
+        "endOffset": 68,
+        "url": "https://scanflow.ru/?t=56#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Сверка со сканом",
+        "startOffset": 68,
+        "endOffset": 78,
+        "url": "https://scanflow.ru/?t=68#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Приходная в 1С",
+        "startOffset": 78,
+        "endOffset": 94,
+        "url": "https://scanflow.ru/?t=78#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Оплата и уведомления",
+        "startOffset": 94,
+        "endOffset": 109,
+        "url": "https://scanflow.ru/?t=94#overview"
+      },
+      {
+        "@type": "Clip",
+        "name": "Начать бесплатно",
+        "startOffset": 109,
+        "endOffset": 123,
+        "url": "https://scanflow.ru/?t=109#overview"
+      }
+    ]
+  }
+  </script>
+  <!-- PROMO-LD:END -->
 
   <!-- Сервер подставляет сюда window.SF_SITE: номер Яндекс Метрики и флаг A/B (src/seo/siteConfig.ts) -->
   <!--SITE-CONFIG-->
@@ -147,6 +238,7 @@
         <span class="logo-text">ScanFlow</span>
       </a>
       <nav class="main-nav" id="main-nav" aria-label="Основное меню">
+        <a href="#overview">Обзор</a>
         <a href="#demo">Как работает</a>
         <a href="#features">Возможности</a>
         <a href="#pricing">Тарифы</a>
@@ -337,6 +429,76 @@
         <p class="tagline__text" data-tagline>Накладную больше не&nbsp;нужно перебивать руками. ScanFlow прочитает её за&nbsp;полминуты, сверит каждую сумму и&nbsp;отправит в&nbsp;1С.</p>
       </div>
     </section>
+<!-- PROMO-OVERVIEW:START -->
+    <!-- ========== ВИДЕООБЗОР ==========
+         Ролик и листовку собирают tools/promo/*.mjs (docs/promo.md) на вымышленных данных.
+         Файл видео не грузится до нажатия: 1080p или 720p выбирает landing.js (initOverview). -->
+    <section class="overview" id="overview" aria-labelledby="overview-title">
+      <div class="container">
+        <header class="section-head" data-animate>
+          <p class="eyebrow">Видеообзор</p>
+          <h2 class="section-title" id="overview-title">ScanFlow за&nbsp;две&nbsp;минуты</h2>
+          <p class="section-sub">От&nbsp;фото накладной до&nbsp;приходной в&nbsp;1С и&nbsp;черновика платёжки, со&nbsp;звуком и&nbsp;субтитрами. Компания и&nbsp;накладная в&nbsp;ролике вымышлены.</p>
+        </header>
+
+        <div class="overview__body" data-overview data-duration="122.9" data-animate>
+          <figure class="overview__player">
+            <video class="overview__video" preload="none" playsinline width="1920" height="1080"
+                   data-src="/promo/scanflow-overview.mp4?v=b473a197ce" data-src-small="/promo/scanflow-overview-720.mp4?v=de5cc26b91"
+                   aria-label="Видеообзор ScanFlow: фото накладной, распознавание, проверка сумм, товары из 1С, сверка со сканом, приходная в 1С, оплата и уведомления">
+              <track kind="captions" srclang="ru" label="Русский" src="/promo/scanflow-overview.vtt?v=e64e6e9719">
+            </video>
+            <button type="button" class="overview__poster" data-overview-play aria-label="Смотреть видеообзор ScanFlow со звуком, 2 мин 3 с">
+              <picture>
+                <source type="image/webp" srcset="/promo/scanflow-overview.webp?v=32203d2cf7">
+                <img src="/promo/scanflow-overview.jpg?v=0bd03917b0" alt="" width="1280" height="720" loading="lazy" decoding="async">
+              </picture>
+              <span class="overview__cta" aria-hidden="true">
+                <span class="overview__play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a.5.5 0 0 0 .76.43l10.4-6.5a.5.5 0 0 0 0-.86L8.76 5.07A.5.5 0 0 0 8 5.5Z" fill="currentColor"/></svg></span>
+                <span class="overview__label" data-overview-label>Смотреть со&nbsp;звуком</span>
+                <span class="overview__time">2:03</span>
+              </span>
+            </button>
+            <div class="overview__end" data-overview-end hidden>
+              <p class="overview__end-title">Попробуйте на&nbsp;своих накладных</p>
+              <p class="overview__end-sub">Открытая бета: все тарифы бесплатно, карта не&nbsp;нужна.</p>
+              <div class="overview__end-actions">
+                <a href="#auth" class="btn btn--primary" data-action="register">Создать аккаунт</a>
+                <button type="button" class="btn btn--secondary" data-overview-replay>
+                  <svg class="ico" aria-hidden="true"><use href="#i-arrow-clockwise"/></svg>
+                  Смотреть снова
+                </button>
+              </div>
+            </div>
+          </figure>
+
+          <div class="overview__side">
+            <ol class="overview__chapters" aria-label="Главы видеообзора">
+              <li><button type="button" data-at="0"><span class="overview__t">0:00</span><b>О сервисе</b></button></li>
+              <li><button type="button" data-at="12.4"><span class="overview__t">0:12</span><b>Фото накладной</b></button></li>
+              <li><button type="button" data-at="26.7"><span class="overview__t">0:27</span><b>Распознавание</b></button></li>
+              <li><button type="button" data-at="40.1"><span class="overview__t">0:40</span><b>Проверка сумм</b></button></li>
+              <li><button type="button" data-at="56.3"><span class="overview__t">0:56</span><b>Товары из 1С</b></button></li>
+              <li><button type="button" data-at="68.2"><span class="overview__t">1:08</span><b>Сверка со сканом</b></button></li>
+              <li><button type="button" data-at="78.1"><span class="overview__t">1:18</span><b>Приходная в 1С</b></button></li>
+              <li><button type="button" data-at="94.6"><span class="overview__t">1:35</span><b>Оплата и уведомления</b></button></li>
+              <li><button type="button" data-at="109.3"><span class="overview__t">1:49</span><b>Начать бесплатно</b></button></li>
+            </ol>
+            <a class="overview__leaflet" href="/promo/scanflow-leaflet.pdf?v=f5e4d3b418" download="scanflow-leaflet.pdf" data-leaflet>
+              <img src="/promo/leaflet.webp?v=a153d20994" alt="" width="330" height="466" loading="lazy" decoding="async">
+              <span class="overview__leaflet-text">
+                <b>Листовка в&nbsp;PDF</b>
+                <span>2&nbsp;страницы A4 · 0,8 МБ</span>
+                <span class="overview__leaflet-go">Скачать
+                  <svg class="ico" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+                </span>
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+<!-- PROMO-OVERVIEW:END -->
 
     <!-- ========== КАК ЭТО РАБОТАЕТ ========== -->
     <section class="how" id="demo" aria-labelledby="how-title">
@@ -1280,6 +1442,7 @@
       <div class="footer-links">
         <div class="footer-col">
           <h4>Продукт</h4>
+          <a href="#overview">Видеообзор</a>
           <a href="#demo">Как это работает</a>
           <a href="#features">Возможности</a>
           <a href="#pricing">Тарифы</a>

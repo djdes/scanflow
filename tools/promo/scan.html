@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скан накладной (вымышленный)</title>
+<!--
+  «Скан» бумажной накладной для съёмки видеообзора (tools/promo/seed.mjs).
+  Данные вымышленные (tools/promo/data.mjs); seed.mjs подставляет window.DOC и снимает страницу.
+  window.regions() отдаёт рамки полей в долях листа — для подсветки «Сверить со сканом».
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1240px; height: 1754px; }
+  body {
+    font-family: 'Liberation Sans', Arial, sans-serif;
+    color: #262626;
+    background: #f4f1e8;
+  }
+  .sheet {
+    position: relative; width: 1240px; height: 1754px; padding: 64px 70px 60px;
+    background:
+      radial-gradient(120% 90% at 50% 40%, rgba(255,255,255,0) 60%, rgba(120,110,90,.10) 100%),
+      linear-gradient(180deg, #fdfcf8 0%, #faf8f1 100%);
+    font-size: 15px; line-height: 1.3;
+  }
+  .form-ref { text-align: right; font-size: 11.5px; color: #4a4a4a; line-height: 1.35; }
+  .codes { position: absolute; right: 70px; top: 118px; width: 210px; border-collapse: collapse; font-size: 12px; }
+  .codes td { border: 1.4px solid #3a3a3a; padding: 3px 8px; height: 26px; }
+  .codes td:first-child { border: 0; text-align: right; padding-right: 8px; color: #4a4a4a; width: 118px; }
+  .codes .head td { border: 1.4px solid #3a3a3a; text-align: center; font-weight: 700; }
+  .codes .head td:first-child { border: 0; }
+  .parties { margin-top: 22px; width: 830px; border-collapse: collapse; font-size: 14px; }
+  .parties th { width: 150px; text-align: left; font-weight: 400; color: #4a4a4a; vertical-align: top; padding: 5px 10px 5px 0; }
+  .parties td { border-bottom: 1.2px solid #3a3a3a; padding: 5px 0 4px; }
+  .parties small { display: block; font-size: 10.5px; color: #777; text-align: center; border: 0; }
+  .titlebar { display: flex; align-items: flex-end; gap: 28px; margin: 30px 0 18px 230px; }
+  .titlebar h1 { font-size: 22px; letter-spacing: .04em; font-weight: 700; }
+  .docnum { border-collapse: collapse; font-size: 13px; }
+  .docnum th { border: 1.4px solid #3a3a3a; font-weight: 400; padding: 3px 12px; font-size: 11.5px; color: #4a4a4a; }
+  .docnum td { border: 1.4px solid #3a3a3a; padding: 5px 12px; text-align: center; font-size: 16px; font-weight: 700; }
+  table.goods { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .goods th { border: 1.4px solid #3a3a3a; font-weight: 400; font-size: 12px; color: #333; padding: 5px 6px; line-height: 1.2; background: rgba(0,0,0,.015); }
+  .goods td { border: 1.2px solid #3a3a3a; padding: 0 8px; height: 42px; }
+  .goods td.n { text-align: center; width: 44px; }
+  .goods td.name { text-align: left; }
+  .goods td.u { text-align: center; width: 70px; }
+  .goods td.r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .goods tr.sum td { font-weight: 700; border-left: 0; }
+  .goods tr.sum td.lbl { border: 0; text-align: right; }
+  .words { margin-top: 18px; font-size: 14px; }
+  .words b { border-bottom: 1.2px solid #3a3a3a; font-weight: 400; padding: 0 6px 2px; }
+  .total-line { margin-top: 10px; font-size: 15px; }
+  .total-line span { font-weight: 700; padding: 0 6px; }
+  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 60px; margin-top: 34px; font-size: 13px; }
+  .sign { display: flex; align-items: flex-end; gap: 10px; height: 38px; }
+  .sign span:first-child { color: #4a4a4a; white-space: nowrap; }
+  .sign i { flex: 1; border-bottom: 1.2px solid #3a3a3a; height: 24px; position: relative; }
+  .sign i svg { position: absolute; left: 30%; bottom: -6px; }
+  .stamp {
+    position: absolute; left: 190px; bottom: 120px; width: 190px; height: 190px; transform: rotate(-11deg);
+    color: #3b4c9b; opacity: .82;
+  }
+  .handdate { position: absolute; right: 150px; bottom: 150px; font: italic 22px 'Liberation Serif', serif; color: #2b3a85; transform: rotate(-3deg); }
+</style>
+</head>
+<body>
+<div class="sheet" id="sheet">
+  <p class="form-ref">Унифицированная форма № ТОРГ-12<br>Утверждена постановлением Госкомстата России от 25.12.98 № 132</p>
+  <table class="codes">
+    <tr class="head"><td></td><td>Коды</td></tr>
+    <tr><td>Форма по ОКУД</td><td>0330212</td></tr>
+    <tr><td>по ОКПО</td><td data-f="okpo"></td></tr>
+    <tr><td>Вид деятельности</td><td></td></tr>
+    <tr><td>по ОКПО</td><td></td></tr>
+    <tr><td>Номер</td><td data-f="contract-no"></td></tr>
+    <tr><td>Дата</td><td data-f="contract-date"></td></tr>
+  </table>
+  <table class="parties">
+    <tr><th>Грузоотправитель</th><td data-f="shipper"></td></tr>
+    <tr><th>Грузополучатель</th><td data-f="consignee"></td></tr>
+    <tr><th>Поставщик</th><td><span data-k="header:supplier" data-f="supplier-name"></span>, ИНН <span data-k="header:supplier_inn" data-f="supplier-inn"></span><span data-f="supplier-rest"></span></td></tr>
+    <tr><th>Плательщик</th><td data-f="payer"></td></tr>
+    <tr><th>Основание</th><td data-f="basis"></td></tr>
+  </table>
+
+  <div class="titlebar">
+    <h1>ТОВАРНАЯ НАКЛАДНАЯ</h1>
+    <table class="docnum">
+      <tr><th>Номер документа</th><th>Дата составления</th></tr>
+      <tr><td data-k="header:invoice_number" data-f="number"></td><td data-k="header:invoice_date" data-f="date"></td></tr>
+    </table>
+  </div>
+
+  <table class="goods">
+    <thead>
+      <tr>
+        <th>№<br>п/п</th><th>Товар, наименование</th><th>Ед.<br>изм.</th><th>Коли-<br>чество</th>
+        <th>Цена с НДС,<br>руб. коп.</th><th>НДС,<br>ставка, %</th><th>НДС,<br>сумма, руб. коп.</th><th>Сумма с НДС,<br>руб. коп.</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <p class="words">Всего наименований <b data-f="count-words"></b>, на сумму <b data-f="sum-words"></b></p>
+  <p class="total-line">Всего по накладной <span data-k="header:total_sum" data-f="total"></span> руб., в т. ч. НДС <span data-k="header:vat_sum" data-f="vat"></span> руб.</p>
+
+  <div class="signs">
+    <div>
+      <p class="sign"><span>Отпуск груза разрешил</span><i></i></p>
+      <p class="sign"><span>Главный (старший) бухгалтер</span><i><svg width="120" height="34" viewBox="0 0 120 34"><path d="M4 24c10-14 18-18 22-10s-6 14 4 8 14-16 22-14-4 16 6 12 18-10 26-12 14 4 26-2" fill="none" stroke="#2b3a85" stroke-width="2.2" stroke-linecap="round"/></svg></i></p>
+      <p class="sign"><span>Отпуск груза произвёл</span><i><svg width="110" height="34" viewBox="0 0 110 34"><path d="M6 26c8-18 16-20 18-10s4 10 12 0 10-14 18-8-2 12 8 10 22-12 40-14" fill="none" stroke="#2b3a85" stroke-width="2.2" stroke-linecap="round"/></svg></i></p>
+    </div>
+    <div>
+      <p class="sign"><span>Груз принял</span><i></i></p>
+      <p class="sign"><span>Груз получил грузополучатель</span><i></i></p>
+      <p class="sign"><span>«___» ____________ 20__ г.</span></p>
+    </div>
+  </div>
+
+  <svg class="stamp" viewBox="0 0 200 200" aria-hidden="true">
+    <defs><path id="ring" d="M100 100 m-74 0 a74 74 0 1 1 148 0 a74 74 0 1 1 -148 0"/></defs>
+    <circle cx="100" cy="100" r="94" fill="none" stroke="currentColor" stroke-width="4"/>
+    <circle cx="100" cy="100" r="62" fill="none" stroke="currentColor" stroke-width="2"/>
+    <text font-family="Liberation Sans, Arial" font-size="17" font-weight="700" fill="currentColor" letter-spacing="1.5">
+      <textPath href="#ring" data-f="stamp-ring"></textPath>
+    </text>
+    <!-- Надписи внутри — уже внутреннего кольца (r=62): на 19 px «ЗЕЛЁНЫЙ РЯД» налезал на него. -->
+    <text x="100" y="97" text-anchor="middle" font-family="Liberation Sans, Arial" font-size="15" font-weight="700" fill="currentColor" data-f="stamp-name"></text>
+    <text x="100" y="118" text-anchor="middle" font-family="Liberation Sans, Arial" font-size="11" fill="currentColor">ДЛЯ ДОКУМЕНТОВ</text>
+  </svg>
+  <p class="handdate" data-f="handdate"></p>
+</div>
+<script>
+  // Сумма прописью: рубли и копейки (до миллионов — для примеров хватает).
+  function words(n) {
+    const ones = ['', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать'];
+    const onesF = ones.slice(); onesF[1] = 'одна'; onesF[2] = 'две';
+    const tens = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто'];
+    const hund = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот'];
+    const plural = (v, a, b, c) => { const m = v % 100, k = v % 10; return m > 10 && m < 20 ? c : k === 1 ? a : k > 1 && k < 5 ? b : c; };
+    const tri = (v, fem) => { const w = []; w.push(hund[Math.floor(v / 100)]); const r = v % 100; if (r < 20) w.push((fem ? onesF : ones)[r]); else { w.push(tens[Math.floor(r / 10)]); w.push((fem ? onesF : ones)[r % 10]); } return w.filter(Boolean).join(' '); };
+    const rub = Math.floor(n), kop = Math.round((n - rub) * 100);
+    const th = Math.floor(rub / 1000), rest = rub % 1000;
+    const parts = [];
+    if (th) parts.push(tri(th, true), plural(th, 'тысяча', 'тысячи', 'тысяч'));
+    if (rest || !th) parts.push(rest ? tri(rest, false) : 'ноль');
+    const s = parts.join(' ').replace(/\s+/g, ' ').trim();
+    return `${s[0].toUpperCase()}${s.slice(1)} ${plural(rub, 'рубль', 'рубля', 'рублей')} ${String(kop).padStart(2, '0')} ${plural(kop, 'копейка', 'копейки', 'копеек')}`;
+  }
+  const countWords = (n) => words(n).replace(/ (рубль|рубля|рублей) .*$/, '').toLowerCase()
+    .replace(/^одна /, 'один ').replace(/ одна$/, ' один').replace(/ две$/, ' два').replace(/^две$/, 'два');
+  function money(n) { const [i, f] = Number(n).toFixed(2).split('.'); return `${i.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')},${f}`; }
+  function q(n) { return String(n).replace('.', ','); }
+
+  window.setup = (D) => {
+    const set = (k, v) => document.querySelectorAll(`[data-f="${k}"]`).forEach((el) => { el.textContent = v; });
+    const s = D.supplier, b = D.buyer;
+    set('shipper', `${s.name}, ИНН ${s.inn}, ${s.address}`);
+    set('consignee', `${b.name}, ${b.address}`);
+    set('supplier-name', s.name);
+    set('supplier-inn', s.inn);
+    set('supplier-rest', `, КПП ${s.kpp}, р/с ${s.account}, ПАО Сбербанк, БИК 044525225`);
+    set('payer', `${b.name}, ИНН ${b.inn}, ${b.address}`);
+    set('basis', D.basis);
+    set('contract-no', D.contractNo);
+    set('contract-date', D.contractDate);
+    set('number', D.number);
+    set('date', D.dateDot);
+    set('total', money(D.total));
+    set('vat', money(D.vat));
+    set('count-words', countWords(D.items.length));
+    set('sum-words', words(D.total));
+    set('stamp-ring', `${s.name.toUpperCase()} • ИНН ${s.inn} • `);
+    set('stamp-name', s.short);
+    set('handdate', D.dateDot);
+    const tbody = document.getElementById('rows');
+    tbody.innerHTML = D.items.map((r) => `
+      <tr data-k="row:${r.row_no}">
+        <td class="n">${r.row_no}</td>
+        <td class="name"><span data-k="name:${r.row_no}">${r.printed}</span></td>
+        <td class="u" data-k="unit:${r.row_no}">${r.unit}</td>
+        <td class="r" data-k="qty:${r.row_no}">${q(r.quantity)}</td>
+        <td class="r" data-k="price:${r.row_no}">${money(r.price)}</td>
+        <td class="r">${r.vat_rate}%</td>
+        <td class="r">${money(r.vat_sum)}</td>
+        <td class="r" data-k="total:${r.row_no}">${money(r.total)}</td>
+      </tr>`).join('') + `
+      <tr class="sum"><td class="lbl" colspan="3">Итого</td><td class="r">${q(D.items.reduce((a, r) => a + r.quantity, 0))}</td><td class="r">×</td><td class="r">×</td>
+        <td class="r">${money(D.items.reduce((a, r) => a + r.vat_sum, 0))}</td><td class="r">${money(D.items.reduce((a, r) => a + r.total, 0))}</td></tr>`;
+    // Длинная накладная — мельче строки, чтобы всё влезло на лист.
+    if (D.items.length > 12) document.querySelectorAll('.goods td').forEach((td) => { td.style.height = '38px'; });
+  };
+
+  // Рамки полей в долях листа (как хранит invoice_source_regions).
+  window.regions = () => {
+    const sheet = document.getElementById('sheet').getBoundingClientRect();
+    const pad = 3;
+    return [...document.querySelectorAll('[data-k]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      const x = Math.max(0, r.left - pad - sheet.left), y = Math.max(0, r.top - pad - sheet.top);
+      return { key: el.dataset.k, text: el.textContent.trim(),
+        x: x / sheet.width, y: y / sheet.height,
+        width: Math.min(r.width + pad * 2, sheet.width - x) / sheet.width,
+        height: Math.min(r.height + pad * 2, sheet.height - y) / sheet.height };
+    });
+  };
+</script>
+</body>
+</html>
