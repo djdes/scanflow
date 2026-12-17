@@ -455,6 +455,101 @@
     });
   })();
 
+  // ========== Видеообзор ==========
+  // <video preload="none"> без src ничего не качает: файл выбирается при нажатии —
+  // 720p (вдвое легче) телефонам уже 768 px, при «Экономии трафика» и на медленной
+  // сети, иначе 1080p. play() зовётся прямо в обработчике нажатия: так iPhone
+  // разрешает звук. ?t=41 в адресе — «ключевой момент» из поиска (Clip в JSON-LD):
+  // ролик стартует с этой секунды. В конце — регистрация и «Смотреть снова».
+  (function initOverview() {
+    const root = document.querySelector('[data-overview]');
+    if (!root) return;
+    const video = root.querySelector('video');
+    const poster = root.querySelector('[data-overview-play]');
+    const label = root.querySelector('[data-overview-label]');
+    const end = root.querySelector('[data-overview-end]');
+    const replay = root.querySelector('[data-overview-replay]');
+    const leaflet = root.querySelector('[data-leaflet]');
+    const chapters = Array.from(root.querySelectorAll('[data-at]'));
+    const duration = Number(root.dataset.duration) || 0;
+    if (!video || !poster || !end) return;
+    let counted = false;
+
+    const clock = (sec) => {
+      const s = Math.max(0, Math.floor(sec));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    };
+    const chapterAt = (t) => {
+      let at = 0;
+      chapters.forEach((c, i) => { if (t >= Number(c.dataset.at) - 0.05) at = i; });
+      return at;
+    };
+    // На телефоне главы — лента с прокруткой вбок: текущая глава подъезжает в начало ленты.
+    const list = root.querySelector('.overview__chapters');
+    let marked = -1;
+    function mark(i) {
+      if (i === marked) return;
+      marked = i;
+      chapters.forEach((c, j) => {
+        c.classList.toggle('is-current', j === i);
+        if (j === i) c.setAttribute('aria-current', 'step'); else c.removeAttribute('aria-current');
+      });
+      if (list && chapters[i] && list.scrollWidth > list.clientWidth + 1) {
+        const left = chapters[i].getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft - 16;
+        list.scrollTo({ left: Math.max(0, left), behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      }
+    }
+
+    function pickSrc() {
+      const net = navigator.connection || {};
+      const slow = Boolean(net.saveData) || /^(slow-2g|2g|3g)$/.test(net.effectiveType || '');
+      return window.innerWidth < 768 || slow ? video.dataset.srcSmall : video.dataset.src;
+    }
+
+    function playFrom(at) {
+      if (!video.getAttribute('src')) video.src = pickSrc();
+      const seek = () => { if (Math.abs(video.currentTime - at) > 0.3) video.currentTime = at; };
+      // До метаданных браузер запоминает это как точку старта; Safari — после них.
+      video.currentTime = at;
+      if (video.readyState < 1) video.addEventListener('loadedmetadata', seek, { once: true });
+      const focusPlayer = document.activeElement === poster || document.activeElement === replay;
+      poster.hidden = true;
+      end.hidden = true;
+      video.controls = true;
+      if (focusPlayer) video.focus({ preventScroll: true });
+      mark(chapterAt(at));
+      if (!counted) { counted = true; track('overview_play'); }
+      const pending = video.play();
+      if (pending && pending.catch) pending.catch(() => { /* автозапуск запрещён — остаются кнопки плеера */ });
+    }
+
+    // Пришли из поиска на главу (/?t=41#overview): подпись и подсветка главы, старт — с неё.
+    let startAt = 0;
+    const raw = new URLSearchParams(window.location.search).get('t') || '';
+    if (/^\d{1,4}(\.\d{1,3})?$/.test(raw) && Number(raw) > 0 && Number(raw) < duration - 1) {
+      startAt = Number(raw);
+      const ch = chapters[chapterAt(startAt)];
+      const title = ch ? ch.querySelector('b').textContent : '';
+      if (label) label.textContent = `Смотреть с ${clock(startAt)}${title ? ` · ${title}` : ''}`;
+      poster.setAttribute('aria-label', `Смотреть видеообзор ScanFlow со звуком с ${clock(startAt)}${title ? `, глава «${title}»` : ''}`);
+      mark(chapterAt(startAt));
+    }
+
+    poster.addEventListener('click', () => playFrom(startAt));
+    if (replay) replay.addEventListener('click', () => playFrom(0));
+    chapters.forEach((c) => c.addEventListener('click', () => playFrom(Number(c.dataset.at))));
+    video.addEventListener('timeupdate', () => mark(chapterAt(video.currentTime)));
+    video.addEventListener('play', () => { end.hidden = true; });
+    video.addEventListener('ended', () => {
+      track('overview_end');
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) video.webkitExitFullscreen();
+      video.controls = false;
+      end.hidden = false;
+    });
+    if (leaflet) leaflet.addEventListener('click', () => track('leaflet_download'));
+  })();
+
   // ========== Калькулятор экономии ==========
   // Оценка по цифрам посетителя. Допущения те же, что в «Как считаем» под
   // ползунками: меняете число здесь — меняйте и текст там.
@@ -735,6 +830,7 @@
     if (plan) return `plan-${(plan.querySelector('.plan__name') || {}).textContent || ''}`.toLowerCase();
     if (el.closest('.result__next')) return 'sandbox';
     if (el.closest('#demo-dropzone')) return 'dropzone';
+    if (el.closest('[data-overview]')) return 'overview';
     return 'other';
   }
 

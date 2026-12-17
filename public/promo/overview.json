@@ -1,0 +1,102 @@
+{
+  "video": {
+    "files": {
+      "mp4": {
+        "path": "scanflow-overview.mp4",
+        "sha": "b473a197ce",
+        "bytes": 7547494
+      },
+      "mp4Small": {
+        "path": "scanflow-overview-720.mp4",
+        "sha": "de5cc26b91",
+        "bytes": 4595934
+      },
+      "poster": {
+        "path": "scanflow-overview.jpg",
+        "sha": "0bd03917b0",
+        "bytes": 96365
+      },
+      "posterWebp": {
+        "path": "scanflow-overview.webp",
+        "sha": "32203d2cf7",
+        "bytes": 19968
+      },
+      "captions": {
+        "path": "scanflow-overview.vtt",
+        "sha": "e64e6e9719",
+        "bytes": 2874
+      }
+    },
+    "width": 1920,
+    "height": 1080,
+    "smallWidth": 1280,
+    "smallHeight": 720,
+    "duration": 122.9,
+    "published": "2026-12-17",
+    "chapters": [
+      {
+        "id": "intro",
+        "title": "О сервисе",
+        "start": 0
+      },
+      {
+        "id": "photo",
+        "title": "Фото накладной",
+        "start": 12.4
+      },
+      {
+        "id": "read",
+        "title": "Распознавание",
+        "start": 26.7
+      },
+      {
+        "id": "check",
+        "title": "Проверка сумм",
+        "start": 40.1
+      },
+      {
+        "id": "mapping",
+        "title": "Товары из 1С",
+        "start": 56.3
+      },
+      {
+        "id": "review",
+        "title": "Сверка со сканом",
+        "start": 68.2
+      },
+      {
+        "id": "onec",
+        "title": "Приходная в 1С",
+        "start": 78.1
+      },
+      {
+        "id": "pay",
+        "title": "Оплата и уведомления",
+        "start": 94.6
+      },
+      {
+        "id": "outro",
+        "title": "Начать бесплатно",
+        "start": 109.3
+      }
+    ]
+  },
+  "leaflet": {
+    "files": {
+      "pdf": {
+        "path": "scanflow-leaflet.pdf",
+        "sha": "f5e4d3b418",
+        "bytes": 889568
+      },
+      "preview": {
+        "path": "leaflet.webp",
+        "sha": "a153d20994",
+        "bytes": 21662
+      }
+    },
+    "pages": 2,
+    "previewWidth": 330,
+    "previewHeight": 466,
+    "published": "2026-12-18"
+  }
+}

@@ -1,0 +1,1282 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>ScanFlow — видеообзор (сцена для рендера)</title>
+<!--
+  Сцена видеообзора 1920×1080. Само ничего не анимируется: render(t) ставит
+  кадр на момент t (секунды), поэтому рендер покадровый и детерминированный
+  (tools/promo/video.mjs). Данные — window.setup(data): сцены и фразы озвучки
+  с временем каждого слова, рамки элементов со снимков кабинета (capture.mjs),
+  области скана (seed.mjs), накладная и её строки (data.mjs), значки лендинга.
+
+  Сюжет — путь одной накладной (№ 2841, ООО «Зелёный ряд», 22 893,00 ₽):
+  фото с телефона → распознавание → проверка арифметики → позиции 1С →
+  сверка со сканом → приходная в 1С → платёжка и уведомления.
+
+  Стиль — лендинга (public/css/landing.css): светлый фон с точками, Geist,
+  один акцент #1a6ed8, вес шрифта не выше 700, заголовки 600 с плотным
+  межбуквенным, тёмная «пилюля» статуса. Зелёного «успеха» на лендинге нет —
+  отметки синие.
+-->
+<style>
+@font-face { font-family: "Geist"; font-weight: 400 700; src: url("../../public/fonts/geist-v5-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Geist"; font-weight: 400 700; src: url("../../public/fonts/geist-v5-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Geist"; font-weight: 400 700; src: url("../../public/fonts/geist-v5-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Geist Mono"; font-weight: 400 500; src: url("../../public/fonts/geist-mono-v6-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Geist Mono"; font-weight: 400 500; src: url("../../public/fonts/geist-mono-v6-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Geist Mono"; font-weight: 400 500; src: url("../../public/fonts/geist-mono-v6-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+
+/* Токены — как в landing.css (светлая тема). */
+:root {
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --raised: #f4f4f4;
+  --line: #e8e8e8;
+  --line-2: #d4d4d4;
+  --text: #171717;
+  --dim: #525252;
+  --muted: #737373;
+  --faint: #a3a3a3;
+  --accent: #1a6ed8;
+  --accent-soft: rgba(26, 110, 216, 0.08);
+  --accent-line: rgba(26, 110, 216, 0.32);
+  --warn: #9a5b00;
+  --warn-soft: rgba(217, 119, 6, 0.10);
+  --paper: #fdfcf8;
+  --shadow-sm: 0 1px 2px rgba(23, 23, 23, 0.06);
+  --shadow-md: 0 1px 2px rgba(23, 23, 23, 0.05), 0 8px 24px rgba(23, 23, 23, 0.07);
+  --shadow-lg: 0 2px 4px rgba(23, 23, 23, 0.05), 0 24px 48px rgba(23, 23, 23, 0.12);
+  --mono: "Geist Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+body { font-family: "Geist", sans-serif; color: var(--text); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 0; }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+.abs { position: absolute; }
+.ico { width: 1em; height: 1em; fill: currentColor; flex: none; }
+.ico.s { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- Фон: точки, как в иллюстрациях лендинга ---------- */
+.bg { position: absolute; inset: 0; background: var(--bg); }
+.dots { position: absolute; inset: 0;
+  background-image: radial-gradient(circle, rgba(23, 23, 23, 0.10) 1.3px, transparent 1.6px);
+  background-size: 28px 28px; background-position: 14px 14px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 42%, #000 35%, transparent 85%); }
+
+/* ---------- Шапка ролика ---------- */
+.brand { left: 80px; top: 52px; display: flex; align-items: center; gap: 14px; font-weight: 600; font-size: 31px; letter-spacing: -0.02em; }
+.brand .mark { width: 44px; height: 44px; }
+.chip { right: 80px; top: 50px; display: flex; align-items: center; gap: 14px; height: 52px; padding: 0 24px 0 18px; border-radius: 999px; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); font-weight: 600; font-size: 21px; letter-spacing: -0.01em; }
+.chip .no { font-family: var(--mono); font-weight: 500; font-size: 18px; color: var(--accent); }
+.chip .bar { position: absolute; left: 18px; right: 18px; bottom: 0; height: 2px; background: var(--line); }
+.chip .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); }
+.site { right: 80px; bottom: 46px; font-weight: 500; font-size: 20px; color: var(--muted); }
+
+/* ---------- Подзаголовок с синим квадратом (.eyebrow лендинга) ---------- */
+.eyebrow { display: inline-flex; align-items: center; gap: 12px; color: var(--dim); font-size: 21px; font-weight: 500; }
+.eyebrow::before { content: ""; width: 11px; height: 11px; border-radius: 3px; background: var(--accent); }
+
+/* ---------- Ноутбук ---------- */
+.laptop { left: 96px; top: 168px; width: 1132px; }
+.laptop .lid { width: 1132px; height: 718px; padding: 14px; border-radius: 26px; background: linear-gradient(180deg, #2a2a2a, #121212);
+  box-shadow: 0 0 0 1px rgba(23, 23, 23, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 40px 80px -34px rgba(23, 23, 23, 0.42); }
+.laptop .screen { width: 1104px; height: 690px; border-radius: 12px; overflow: hidden; position: relative; background: #f5f5f4; }
+.laptop .base { width: 1290px; margin-left: -79px; height: 24px; border-radius: 0 0 30px 30px; position: relative;
+  background: linear-gradient(180deg, #efefef 0%, #d4d4d4 60%, #bcbcbc 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(23, 23, 23, 0.06), 0 26px 40px -24px rgba(23, 23, 23, 0.4); }
+.laptop .base::after { content: ""; position: absolute; left: 50%; top: 0; width: 190px; height: 9px; margin-left: -95px; border-radius: 0 0 12px 12px; background: #c9c9c9; box-shadow: inset 0 1px 2px rgba(23, 23, 23, 0.12); }
+
+/* ---------- Телефон ---------- */
+.phone { left: 300px; top: 100px; width: 396px; height: 829px; padding: 12px; border-radius: 58px; background: linear-gradient(160deg, #2c2c2c, #111);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 0 0 2px #d6d6d6, 0 40px 80px -34px rgba(23, 23, 23, 0.42); }
+.phone .screen { width: 372px; height: 805px; border-radius: 46px; overflow: hidden; position: relative; background: #f5f5f4; }
+
+/* Холст экрана: в размерах снимка (CSS px окна), масштабируется в экран. */
+.canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.canvas img.shot { position: absolute; left: 0; top: 0; display: block; }
+/* Подсветка: остальной экран бледнеет под светлой вуалью, поле — чёткое,
+   вокруг кольцо акцентного цвета и мягкий ореол (как фокус в кабинете). */
+.spot { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.spot .veil { fill: #fafafa; }
+.spot .ring { fill: none; stroke: var(--accent); stroke-opacity: 0.75; }
+.spot .glow { fill: none; stroke: var(--accent); stroke-opacity: 0.16; }
+.tap { position: absolute; width: 0; height: 0; }
+.tap i { position: absolute; border-radius: 50%; }
+.tap .dot { width: 30px; height: 30px; left: -15px; top: -15px; background: rgba(26, 110, 216, 0.30); border: 2px solid rgba(255, 255, 255, 0.95); box-shadow: 0 4px 14px rgba(23, 23, 23, 0.25); }
+.tap .ring { width: 30px; height: 30px; left: -15px; top: -15px; border: 2px solid rgba(26, 110, 216, 0.5); }
+.okmark { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(26, 110, 216, 0.35); }
+.okmark .ico { width: 14px; height: 14px; }
+
+/* Видоискатель камеры в телефоне (как шаг 1 «Как это работает» на лендинге) */
+.vf { position: absolute; inset: 0; background: #0f0f0f; overflow: hidden; }
+.vf .label { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 15px; font-weight: 500; }
+.vf .sheet { position: absolute; left: 50px; top: 150px; width: 272px; height: 385px; transform: rotate(-2.2deg); background: #fff; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5); overflow: hidden; }
+.vf .sheet img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: top; }
+.vf .corner { position: absolute; width: 34px; height: 34px; border-color: #fff; border-style: solid; border-width: 0; }
+.vf .c1 { left: 30px; top: 128px; border-left-width: 3px; border-top-width: 3px; border-top-left-radius: 8px; }
+.vf .c2 { right: 30px; top: 128px; border-right-width: 3px; border-top-width: 3px; border-top-right-radius: 8px; }
+.vf .c3 { left: 30px; top: 525px; border-left-width: 3px; border-bottom-width: 3px; border-bottom-left-radius: 8px; }
+.vf .c4 { right: 30px; top: 525px; border-right-width: 3px; border-bottom-width: 3px; border-bottom-right-radius: 8px; }
+.vf .shutter { position: absolute; left: 50%; bottom: 72px; width: 76px; height: 76px; margin-left: -38px; border-radius: 50%; border: 4px solid #fff; }
+.vf .shutter i { position: absolute; inset: 6px; border-radius: 50%; background: #fff; }
+.vf .hint { position: absolute; left: 0; right: 0; bottom: 30px; text-align: center; color: rgba(255, 255, 255, 0.7); font-size: 14px; }
+.vf .flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+
+/* ---------- Карточки (как .card на лендинге) ---------- */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow-md); }
+.card-head { display: flex; align-items: center; gap: 14px; }
+.logo-box { flex: none; width: 46px; height: 46px; border-radius: 12px; background: var(--raised); display: grid; place-items: center; color: var(--text); font-weight: 700; font-size: 18px; }
+.logo-box .ico { width: 24px; height: 24px; }
+.logo-box.onec { background: var(--text); color: var(--bg); }
+.logo-box.acc { background: var(--accent-soft); color: var(--accent); }
+.card-head b { display: block; font-size: 23px; font-weight: 600; letter-spacing: -0.01em; }
+.card-head small { display: block; font-size: 17px; color: var(--muted); margin-top: 2px; }
+.flag { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 7px; background: var(--raised); color: var(--dim); font-size: 16px; font-weight: 600; white-space: nowrap; }
+.flag .ico { width: 17px; height: 17px; }
+.flag.acc { background: var(--accent-soft); color: var(--accent); }
+.flag.warn { background: var(--warn-soft); color: var(--warn); }
+.pill-dark { display: inline-flex; align-items: center; gap: 9px; padding: 7px 15px; border-radius: 999px; background: var(--text); color: var(--bg); font-size: 17px; font-weight: 500; white-space: nowrap; }
+.pill-dark .dot { width: 8px; height: 8px; border-radius: 50%; background: #5aa2f5; }
+.pill-dark .ico { width: 17px; height: 17px; }
+
+/* Каналы приёма (сцена «Фото») */
+.chan { left: 760px; width: 470px; padding: 22px 24px; }
+.chan .body { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; }
+.bubble { align-self: flex-end; display: flex; align-items: center; gap: 14px; padding: 10px; border-radius: 16px 16px 4px 16px; background: var(--accent-soft); }
+.bubble .thumb { width: 74px; height: 96px; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: var(--shadow-sm); }
+.bubble .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.bubble span { font-size: 18px; color: var(--dim); padding-right: 8px; }
+.bubble span b { display: block; color: var(--text); font-weight: 600; font-size: 19px; }
+.reply { align-self: flex-start; display: inline-flex; align-items: center; gap: 9px; padding: 10px 16px; border-radius: 16px 16px 16px 4px; background: var(--raised); font-size: 18px; color: var(--text); }
+.reply .ico { width: 19px; height: 19px; color: var(--accent); }
+.attach { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 18px; color: var(--dim); }
+.attach .ico { width: 22px; height: 22px; color: var(--muted); }
+.attach b { color: var(--text); font-weight: 600; }
+/* Типы документов: плитки, как вкладки примера на лендинге */
+.docs { left: 760px; top: 286px; width: 470px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.doc-tile { padding: 20px 22px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.doc-tile b { display: block; font-size: 27px; font-weight: 600; letter-spacing: -0.02em; }
+.doc-tile small { display: block; margin-top: 4px; font-size: 17px; color: var(--muted); }
+
+/* ---------- Скан накладной: просмотр с подсветкой прочитанного ---------- */
+.viewer { left: 96px; top: 150px; width: 1140px; height: 776px; overflow: hidden; }
+.viewer .vh { height: 66px; padding: 0 22px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); font-size: 19px; color: var(--dim); }
+.viewer .vh .ico { width: 22px; height: 22px; color: var(--muted); }
+.viewer .vh b { color: var(--text); font-weight: 600; }
+.viewer .vh .status { margin-left: auto; position: relative; height: 34px; min-width: 260px; }
+.viewer .vh .status .pill-dark { position: absolute; right: 0; top: 0; }
+.viewer .port { position: absolute; left: 0; top: 66px; right: 0; bottom: 0; overflow: hidden; background: #ecebe7; }
+#scanCanvas { position: absolute; left: 0; top: 0; width: 1240px; height: 1754px; transform-origin: 0 0; }
+#scanCanvas img { position: absolute; left: 0; top: 0; width: 1240px; height: 1754px; display: block; }
+.frame { position: absolute; border: 3px solid var(--accent); border-radius: 5px; background: rgba(26, 110, 216, 0.07); }
+.frame.row { border-width: 2px; background: rgba(26, 110, 216, 0.05); }
+.scanline { position: absolute; left: 40px; right: 40px; height: 54px; background: linear-gradient(180deg, rgba(26, 110, 216, 0), rgba(26, 110, 216, 0.16) 80%, rgba(26, 110, 216, 0.75) 100%); border-radius: 2px; }
+/* Что прочитано — колонка справа */
+.rp { left: 1296px; top: 196px; width: 528px; padding: 26px 28px 24px; }
+.rp .eyebrow { margin-bottom: 14px; }
+.rp-row { position: relative; display: grid; grid-template-columns: 150px 1fr 30px; align-items: baseline; gap: 10px; padding: 14px 0; border-top: 1px solid var(--line); }
+.rp-row:first-of-type { border-top: 0; }
+.rp-row span { font-size: 19px; color: var(--muted); }
+.rp-row b { font-size: 25px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.rp-row b.mono { font-family: var(--mono); font-weight: 500; font-size: 24px; letter-spacing: 0; }
+.rp-row .ok { align-self: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.rp-row .ok .ico { width: 16px; height: 16px; }
+.rp-foot { margin-top: 12px; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--raised); font-size: 20px; color: var(--dim); }
+.rp-foot b { color: var(--text); font-weight: 600; }
+.rp-foot .ico { width: 24px; height: 24px; color: var(--accent); }
+
+/* ---------- Правая колонка: шаги главы ---------- */
+.side { left: 1300px; top: 250px; width: 530px; }
+.side .eyebrow { margin-bottom: 16px; }
+.side-title { font-weight: 600; font-size: 42px; line-height: 1.08; letter-spacing: -0.035em; margin-bottom: 34px; text-wrap: balance; }
+.steps { list-style: none; }
+.step { display: flex; align-items: flex-start; gap: 18px; padding: 12px 0; font-size: 25px; font-weight: 500; line-height: 1.25; color: var(--text); }
+.step .b { flex: none; position: relative; width: 36px; height: 36px; }
+.step .b .num, .step .b .ok { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; }
+.step .b .num { border: 1.5px solid var(--line-2); background: var(--surface); color: var(--muted); font-family: var(--mono); font-size: 16px; font-weight: 500; }
+.step .b .ok { background: var(--accent); color: #fff; }
+.step .b .ok .ico { width: 20px; height: 20px; }
+.step .tx { padding-top: 2px; }
+.step .sub { display: block; font-size: 19px; font-weight: 400; color: var(--muted); margin-top: 4px; }
+.step.warn .b .ok { background: var(--warn); }
+
+/* ---------- Подсказки поверх кабинета ---------- */
+.tag { left: 0; top: 0; display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: 12px; background: var(--text); color: #fff; font-family: var(--mono); font-size: 21px; font-weight: 500; white-space: nowrap; box-shadow: 0 10px 24px -10px rgba(23, 23, 23, 0.6); }
+.tag .ico { width: 20px; height: 20px; color: #7fb6f7; }
+.tag .eq { color: rgba(255, 255, 255, 0.55); }
+.note { width: 500px; padding: 22px 24px; }
+.note .list { margin-top: 16px; display: flex; flex-direction: column; }
+.note .li { display: grid; grid-template-columns: 1fr 28px 1fr; align-items: center; gap: 8px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 19px; }
+.note .li:first-child { border-top: 0; }
+.note .li .from { color: var(--dim); }
+.note .li .to { font-weight: 600; }
+.note .li .ico { width: 20px; height: 20px; color: var(--faint); }
+.note .foot { margin-top: 12px; }
+.kv { display: grid; grid-template-columns: 170px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 19px; align-items: baseline; }
+.kv:first-child { border-top: 0; }
+.kv span { color: var(--muted); }
+.kv b { font-weight: 600; }
+.kv .ico { width: 18px; height: 18px; vertical-align: -3px; color: var(--muted); }
+.toggle-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 19px; }
+.toggle-row:first-child { border-top: 0; }
+.toggle { flex: none; position: relative; width: 44px; height: 26px; border-radius: 999px; background: var(--line-2); }
+.toggle i { position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(23, 23, 23, 0.2); }
+.limit { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--line); font-size: 19px; }
+.limit b { font-family: var(--mono); font-weight: 500; font-size: 21px; }
+
+/* ---------- Платёжка и уведомления ---------- */
+.pay { left: 0; top: 240px; width: 820px; padding: 28px 30px; }
+.pay .rows { margin-top: 18px; }
+.pay .kv { grid-template-columns: 180px 1fr; font-size: 20px; padding: 14px 0; }
+.pay .kv b.sum { font-size: 30px; letter-spacing: -0.02em; }
+.pay .purpose { font-family: var(--mono); font-weight: 400; font-size: 18px; line-height: 1.45; color: var(--text); }
+.pay .sign { margin-top: 16px; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); font-size: 20px; font-weight: 500; }
+.pay .sign .ico { width: 24px; height: 24px; }
+.tg { left: 0; top: 240px; width: max-content; padding: 24px 26px; }
+.msgs { margin-top: 18px; display: flex; flex-direction: column; }
+.msg2wrap { overflow: hidden; height: 0; }
+.msg2wrap .msg { margin-top: 14px; }
+.msg { align-self: flex-start; max-width: 680px; padding: 14px 18px 12px; border-radius: 18px 18px 18px 6px; background: var(--raised); font-size: 19px; line-height: 1.45; }
+.msg .ln { display: flex; align-items: center; gap: 9px; }
+.msg .ln .ico { width: 19px; height: 19px; }
+.msg .ln .st { position: relative; flex: none; width: 21px; height: 21px; }
+.msg .ln .st > * { position: absolute; inset: 0; }
+.msg .ln .ok { display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: #fff; }
+.msg .ln .ok .ico { width: 13px; height: 13px; }
+.msg .ln .wait { color: var(--faint); width: 21px; height: 21px; }
+.msg .ln .wr { color: var(--warn); }
+.msg .gap { height: 10px; }
+.msg .hi { margin: 0 -8px; padding: 0 8px; border-radius: 6px; }
+.msg .time { margin-left: auto; padding-left: 12px; font-size: 15px; color: var(--muted); }
+.msg b { font-weight: 600; }
+.msg .lnk { color: var(--accent); }
+
+/* ---------- Субтитры: тёмная «пилюля», как статус «Читаем фото» ---------- */
+.cap { left: 50%; bottom: 38px; transform: translateX(-50%); width: max-content; max-width: 1260px; padding: 14px 30px; border-radius: 18px; background: rgba(23, 23, 23, 0.92);
+  box-shadow: 0 18px 40px -22px rgba(23, 23, 23, 0.7); color: #fff; font-size: 32px; font-weight: 500; line-height: 1.3; text-align: center; letter-spacing: -0.005em; text-wrap: balance; }
+.cap .w { color: rgba(255, 255, 255, 0.45); }
+.cap .w.on { color: #fff; }
+
+/* ---------- Заставка и финал ---------- */
+.center { left: 0; right: 0; text-align: center; }
+.big-brand { display: inline-flex; align-items: center; gap: 22px; font-weight: 600; font-size: 64px; letter-spacing: -0.03em; }
+.big-brand .mark { width: 76px; height: 76px; }
+.title { font-weight: 600; font-size: 104px; line-height: 1.0; letter-spacing: -0.05em; }
+.title span { display: block; padding-bottom: 6px; background-image: linear-gradient(90deg, #000, #666); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.flow { display: inline-flex; align-items: center; gap: 22px; }
+.flow-step { display: flex; align-items: center; gap: 16px; padding: 18px 26px 18px 18px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-md); text-align: left; }
+.flow-step .logo-box { width: 54px; height: 54px; border-radius: 14px; }
+.flow-step b { display: block; font-size: 25px; font-weight: 600; letter-spacing: -0.01em; }
+.flow-step small { display: block; margin-top: 2px; font-size: 18px; color: var(--muted); }
+.flow-arrow { color: var(--faint); width: 30px; height: 30px; }
+.pills { display: inline-flex; gap: 14px; }
+.pill { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 24px; border-radius: 999px; font-size: 23px; font-weight: 500; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.pill .ico { width: 22px; height: 22px; color: var(--accent); }
+.contact { display: inline-block; padding: 30px 60px 28px; border-radius: 24px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lg); }
+.contact .url { font-weight: 600; font-size: 66px; letter-spacing: -0.035em; }
+.contact .row { margin-top: 8px; font-size: 24px; color: var(--muted); }
+.contact .row b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs id="sprite"></defs>
+  <!-- Значков ниже в наборе лендинга нет: нарисованы линией, как Phosphor regular. -->
+  <symbol id="s-clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 3h5"/></symbol>
+  <symbol id="s-clip" viewBox="0 0 24 24"><path d="m20.5 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></symbol>
+  <symbol id="s-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16.5 6.5l2.5 2.5M14 9l2 2"/></symbol>
+  <symbol id="s-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17.5 4.8-4.8a1.5 1.5 0 0 1 2.1 0l5.6 5.6M14.5 15.5l1.4-1.4a1.5 1.5 0 0 1 2.1 0l2.5 2.5"/></symbol>
+  <symbol id="s-hourglass" viewBox="0 0 24 24"><path d="M7 3.5h10M7 20.5h10M8 3.5c0 4.5 8 4.5 8 8.5s-8 4-8 8.5M16 3.5c0 4.5-8 4.5-8 8.5s8 4 8 8.5"/></symbol>
+</svg>
+<div id="stage">
+  <div class="bg"></div>
+  <div class="dots"></div>
+
+  <div class="brand abs" id="brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#1a6ed8"/><path d="M17 21.5h30" stroke="#fff" stroke-width="5.5" stroke-linecap="round"/><path d="M17 32h23" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity="0.78"/><path d="M17 42.5h16" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity="0.56"/></svg><span>ScanFlow</span></div>
+  <div class="chip abs" id="chip"><span class="no" id="chipN">01</span><span id="chipT"></span><i class="bar"><i id="chipBar"></i></i></div>
+  <div class="site abs" id="site"></div>
+
+  <!-- Устройства -->
+  <div class="laptop abs" id="laptop"><div class="lid"><div class="screen" id="laptopScreen"><div class="canvas" id="laptopCanvas"></div></div></div><div class="base"></div></div>
+  <div class="phone abs" id="phone"><div class="screen" id="phoneScreen"><div class="canvas" id="phoneCanvas"></div>
+    <div class="vf" id="vf">
+      <span class="label">Лист 1</span>
+      <div class="sheet"><img id="vfImg" alt=""></div>
+      <i class="corner c1"></i><i class="corner c2"></i><i class="corner c3"></i><i class="corner c4"></i>
+      <div class="shutter" id="vfShutter"><i></i></div>
+      <div class="hint">Много листов — по очереди</div>
+      <div class="flash" id="vfFlash"></div>
+    </div>
+  </div></div>
+
+  <!-- «Фото»: каналы приёма и типы документов -->
+  <div class="card chan abs" id="chTg" style="top:244px">
+    <div class="card-head"><span class="logo-box"><svg class="ico"><use href="#i-telegram-logo"/></svg></span><span><b>Бот в Telegram</b><small>фото в чат с ботом ScanFlow</small></span></div>
+    <div class="body">
+      <div class="bubble"><span class="thumb"><img class="scanThumb" alt=""></span><span><b>Фото накладной</b>IMG_2841.jpg</span></div>
+      <div class="reply" id="tgReply"><svg class="ico"><use href="#i-check-circle"/></svg>Накладная · Загружена <span id="tgTime"></span></div>
+    </div>
+  </div>
+  <div class="card chan abs" id="chMail" style="top:586px">
+    <div class="card-head"><span class="logo-box"><svg class="ico"><use href="#i-envelope-simple"/></svg></span><span><b>Письмо на почту</b><small>вложение — фото, PDF или XML</small></span></div>
+    <div class="body">
+      <div class="attach"><svg class="ico s"><use href="#s-clip"/></svg><span><b>IMG_2841.jpg</b> · 1,9 МБ</span></div>
+    </div>
+  </div>
+  <div class="docs abs" id="docs">
+    <div class="doc-tile" id="doc1"><b>ТОРГ-12</b><small>Товарная накладная</small></div>
+    <div class="doc-tile" id="doc2"><b>УПД</b><small>Передаточный документ</small></div>
+    <div class="doc-tile" id="doc3"><b>Счёт</b><small>Счёт на оплату</small></div>
+    <div class="doc-tile" id="doc4"><b>СФ</b><small>Счёт-фактура</small></div>
+  </div>
+
+  <!-- «Распознавание»: скан и что прочитано -->
+  <div class="card viewer abs" id="viewer">
+    <div class="vh"><svg class="ico s"><use href="#s-image"/></svg><span><b>IMG_2841.jpg</b> · фото с телефона</span>
+      <span class="status"><span class="pill-dark" id="stReading"><i class="dot"></i>Читаем фото</span><span class="pill-dark" id="stDone"><svg class="ico"><use href="#i-check"/></svg>Распознано за 31 с</span></span></div>
+    <div class="port"><div id="scanCanvas"><img id="scanImg" alt=""><div id="frames"></div><div class="scanline" id="scanline"></div></div></div>
+  </div>
+  <div class="card rp abs" id="rp">
+    <div class="eyebrow">Распознано</div>
+    <div id="rpRows"></div>
+    <div class="rp-foot" id="rpFoot"><svg class="ico s"><use href="#s-clock"/></svg><span>Обычно — <b>около 30 секунд</b></span></div>
+  </div>
+
+  <!-- Поверх кабинета -->
+  <div class="tag abs" id="tag"></div>
+  <div class="card note abs" id="memo" style="left:724px;top:568px">
+    <div class="card-head"><span class="logo-box acc"><svg class="ico"><use href="#i-check-circle"/></svg></span><span><b>Пары запомнены</b><small id="memoSub"></small></span></div>
+    <div class="list" id="memoList"></div>
+    <div class="foot" id="memoFoot"><span class="flag acc"><svg class="ico"><use href="#i-sparkle"/></svg>В следующий раз — сразу</span></div>
+  </div>
+  <div class="card note abs" id="doc1c" style="left:660px;top:452px;width:560px">
+    <div class="card-head"><span class="logo-box onec">1С</span><span><b id="doc1cTitle"></b><small id="doc1cSub"></small></span></div>
+    <div style="margin-top:12px" id="doc1cRows"></div>
+  </div>
+  <div class="card note abs" id="auto" style="left:660px;top:430px;width:560px">
+    <div class="card-head"><span class="logo-box acc"><svg class="ico"><use href="#i-sparkle"/></svg></span><span><b>Автопилот</b><small>правила безопасной обработки</small></span><span class="flag acc" style="margin-left:auto" id="autoOn">Включён</span></div>
+    <div style="margin-top:12px">
+      <div class="toggle-row"><span class="toggle" id="tg1"><i></i></span>Автоматически передавать в 1С</div>
+      <div class="toggle-row"><span class="toggle on" id="tg2"><i></i></span>Блокировать расхождение суммы</div>
+      <div class="toggle-row"><span class="toggle on" id="tg3"><i></i></span>Требовать сопоставление всех товаров</div>
+    </div>
+    <div class="limit" id="autoLimit"><span>Лимит автопилота</span><b>50&nbsp;000&nbsp;₽</b></div>
+  </div>
+
+  <!-- «Оплата и уведомления» -->
+  <div class="card pay abs" id="pay">
+    <div class="card-head"><span class="logo-box"><svg class="ico"><use href="#i-bank"/></svg></span><span><b>Платёжное поручение</b><small>СберБизнес · черновик</small></span><span class="flag warn" style="margin-left:auto">Ждёт подписи</span></div>
+    <div class="rows" id="payRows"></div>
+    <div class="sign" id="paySign"><svg class="ico s"><use href="#s-key"/></svg>Подписываете вы — в СберБизнесе, своим токеном</div>
+  </div>
+  <div class="card tg abs" id="tg">
+    <div class="card-head"><span class="logo-box"><svg class="ico"><use href="#i-telegram-logo"/></svg></span><span><b>ScanFlow</b><small>бот · Telegram</small></span></div>
+    <div class="msgs">
+      <div class="msg" id="msg1"></div>
+      <div class="msg2wrap" id="msg2wrap"><div class="msg" id="msg2"></div></div>
+    </div>
+  </div>
+
+  <div class="side abs" id="side">
+    <div class="eyebrow" id="sideEyebrow"></div>
+    <div class="side-title" id="sideTitle"></div>
+    <ol class="steps" id="steps"></ol>
+  </div>
+
+  <div class="abs center" id="intro" style="top:214px">
+    <div class="big-brand" id="introBrand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#1a6ed8"/><path d="M17 21.5h30" stroke="#fff" stroke-width="5.5" stroke-linecap="round"/><path d="M17 32h23" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity="0.78"/><path d="M17 42.5h16" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity="0.56"/></svg><span>ScanFlow</span></div>
+    <div id="introKicker" style="margin-top:44px"><span class="eyebrow" style="font-size:25px">Распознавание накладных для 1С:УНФ</span></div>
+    <div class="title" id="introTitle" style="margin-top:22px"><span>Накладные в 1С</span><span>без ручного ввода</span></div>
+    <div id="introFlow" style="margin-top:52px"><div class="flow">
+      <div class="flow-step" id="flow1"><span class="logo-box"><svg class="ico"><use href="#i-camera"/></svg></span><span><b>Фото накладной</b><small>телефон, Telegram, почта</small></span></div>
+      <svg class="flow-arrow" id="flowA1"><use href="#i-arrow-right"/></svg>
+      <div class="flow-step" id="flow2"><span class="logo-box acc"><svg class="ico"><use href="#i-sparkle"/></svg></span><span><b>Распознавание</b><small>и проверка сумм</small></span></div>
+      <svg class="flow-arrow" id="flowA2"><use href="#i-arrow-right"/></svg>
+      <div class="flow-step" id="flow3"><span class="logo-box onec">1С</span><span><b>Приходная в 1С</b><small>с товарами и фото</small></span></div>
+    </div></div>
+  </div>
+
+  <div class="abs center" id="outro" style="top:206px">
+    <div class="big-brand" id="outroBrand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#1a6ed8"/><path d="M17 21.5h30" stroke="#fff" stroke-width="5.5" stroke-linecap="round"/><path d="M17 32h23" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity="0.78"/><path d="M17 42.5h16" stroke="#fff" stroke-width="5.5" stroke-linecap="round" opacity="0.56"/></svg><span>ScanFlow</span></div>
+    <div class="title" id="outroTitle" style="margin-top:34px"><span>Попробуйте бесплатно</span></div>
+    <div id="outroPills" style="margin-top:36px"><div class="pills">
+      <span class="pill" id="op1"><svg class="ico"><use href="#i-check"/></svg>Открытая бета</span>
+      <span class="pill" id="op2"><svg class="ico"><use href="#i-check"/></svg>Все тарифы бесплатно</span>
+      <span class="pill" id="op3"><svg class="ico"><use href="#i-check"/></svg>Карта не нужна</span>
+    </div></div>
+    <div id="outroContact" style="margin-top:44px"><div class="contact">
+      <div class="url" id="outroUrl"></div>
+      <div class="row">Вопросы — <b id="outroMail"></b></div>
+    </div></div>
+  </div>
+
+  <div class="cap abs" id="cap"></div>
+</div>
+
+<script>
+// ---------- Помощники времени ----------
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+// Кривая движения лендинга — cubic-bezier(0.22, 1, 0.36, 1): быстрый старт, долгий мягкий финиш.
+const easeOut = (x) => 1 - Math.pow(1 - x, 4);
+const easeIn = (x) => x * x * x;
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const lerp = (a, b, k) => a + (b - a) * k;
+/** Плавное появление и исчезание в окне [a, b] с фронтами fade секунд. */
+const win = (t, a, b, fade = 0.3) => Math.min(easeOut(seg(t, a, a + fade)), 1 - easeIn(seg(t, b - fade, b)));
+const $ = (id) => document.getElementById(id);
+const ico = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
+const icoS = (name) => `<svg class="ico s"><use href="#s-${name}"/></svg>`;
+const NB = '\u00A0';
+/** 22893 → «22 893,00» (неразрывные пробелы, как на сайте). */
+const money = (n) => {
+  const [i, f] = Number(n).toFixed(2).split('.');
+  return `${i.replace(/\B(?=(\d{3})+(?!\d))/g, NB)},${f}`;
+};
+const qty = (n) => String(n).replace('.', ',');
+
+let D; // данные из video.mjs
+const L = {}; // фразы по id: {start, end, words: [{w, t}]}
+const S = {}; // сцены по id: {start, end}
+const T = (id, k = 0) => L[id].start + (L[id].end - L[id].start) * k;
+const norm = (w) => w.toLowerCase().replace(/ё/g, 'е').replace(/[«»"“”„,.:;!?()—–-]/g, '');
+/**
+ * Момент, когда голос произносит слово фразы id (n-е по счёту), — из отметок озвучки.
+ * Слово ищется по началу («поставщ» → «поставщика»), короткое (до двух букв) — целиком.
+ */
+function W(id, prefix, n = 0) {
+  const p = norm(prefix);
+  let c = 0;
+  for (const w of L[id].words) {
+    const x = norm(w.w);
+    if (p.length <= 2 ? x === p : x.startsWith(p)) {
+      if (c === n) return w.t;
+      c++;
+    }
+  }
+  throw new Error(`Нет слова «${prefix}» в фразе ${id}`);
+}
+
+/** Рамка элемента со снимка (+ поля; [по x, по y]; минус — внутрь). Несколько ключей — общая рамка. */
+function box(shot, keys, pad = 8) {
+  const marks = D.boxes[shot].marks;
+  const list = (Array.isArray(keys) ? keys : [keys]).map((k) => {
+    if (!marks[k]) throw new Error(`Нет рамки ${shot}.${k}`);
+    return marks[k];
+  });
+  const [px, py] = Array.isArray(pad) ? pad : [pad, pad];
+  const x1 = Math.min(...list.map((b) => b.x)) - px;
+  const y1 = Math.min(...list.map((b) => b.y)) - py;
+  const x2 = Math.max(...list.map((b) => b.x + b.w)) + px;
+  const y2 = Math.max(...list.map((b) => b.y + b.h)) + py;
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+}
+
+/** Рамка шире на l слева и r справа. */
+function grow(b, l, r = 0) {
+  const x = b.x - l, w = b.w + l + r;
+  return { ...b, x, w, cx: x + w / 2 };
+}
+
+// Скан: CSS-размер листа при рендере (seed.mjs, 1240×1754); области — доли листа.
+const SCAN = { width: 1240, height: 1754 };
+function rbox(key, pad = 6) {
+  const r = D.regions.find((x) => x.key === key);
+  if (!r) throw new Error(`Нет области скана ${key}`);
+  const x = r.x * SCAN.width - pad, y = r.y * SCAN.height - pad;
+  const w = r.width * SCAN.width + 2 * pad, h = r.height * SCAN.height + 2 * pad;
+  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+}
+
+// ---------- Сценарий ----------
+// Устройство на всём своём отрезке — одна лента: смена снимков (screens,
+// наплыв 0,35 с), приближение (zoom: [t, z, fx, fy] в координатах снимка),
+// подсветка (hl: [рамка, от, до, радиус]) и касания (tap: [рамка, t]).
+// Отрезок ноутбука — от «Проверки» до «Приходной» без ухода из кадра.
+const CH = ['photo', 'read', 'check', 'mapping', 'review', 'onec', 'pay'];
+let SC;
+
+function buildScript() {
+  const tapCam = W('photo-1', 'накладную') - 0.15;
+  const shutter = W('photo-1', 'приложении') - 0.05;
+  const tapSend = W('onec-1', 'накладную') + 0.1;
+  const phone = {
+    range: [S.photo.start, S.photo.end],
+    screens: [['m-home', S.photo.start - 1], ['m-accepted', shutter + 0.5]],
+    zoom: [],
+    hl: [[box('m-home', 'camera', 4), S.photo.start + 0.55, tapCam + 0.25, 22]],
+    tap: [[box('m-home', 'camera', 0), tapCam]],
+    vf: { from: tapCam + 0.25, shutter, to: shutter + 0.5 },
+  };
+
+  const okRows = [1, 2, 3, 4, 5, 6];
+  const laptop = {
+    range: [S.check.start, S.onec.end],
+    screens: [
+      ['card', S.check.start - 1],
+      ['mismatch', T('check-2') - 0.3],
+      ['card', S.mapping.start - 0.1],
+      ['review-1', W('review-1', 'скан') - 0.05],
+      ['review-2', W('review-1', 'совпадает') + 0.55],
+      ['review-done', S.review.end - 1.05],
+      ['ready', S.onec.start - 0.05],
+      ['queued', tapSend + 0.3],
+      ['sent', W('onec-1', 'забирает') - 0.1],
+    ],
+    zoom: [
+      [S.check.start + 0.3, 1, 720, 450],
+      [W('check-1', 'каждой') - 0.6, 1.42, 850, 650],
+      [W('check-1', 'а') - 0.1, 1.42, 850, 650],
+      [W('check-1', 'сумма') + 0.45, 1, 720, 450],
+      [T('check-2') - 0.3, 1, 720, 450],
+      [T('check-2') + 0.35, 1.38, 830, 330],
+      [S.mapping.start, 1.38, 830, 330],
+      [S.mapping.start + 0.8, 1.55, 600, 690],
+      [S.review.start, 1.55, 600, 690],
+      [S.review.start + 0.8, 1.3, 640, 300],
+      [W('review-1', 'скан') - 0.05, 1.3, 640, 300],
+      [W('review-1', 'скан') + 0.25, 1.2, 880, 530],
+      [S.review.end - 1.1, 1.2, 880, 530],
+      [S.review.end - 0.8, 1.2, 740, 420],
+      [S.onec.start, 1.2, 740, 420],
+      [S.onec.start + 0.6, 1.34, 860, 250],
+      [W('onec-1', 'создаёт') - 0.2, 1.34, 860, 250],
+      [W('onec-1', 'создаёт') + 0.5, 1.0, 720, 450],
+    ],
+    hl: [
+      [box('card', ['qty1', 'price1', 'total1'], [12, 8]), W('check-1', 'каждой') - 0.1, W('check-1', 'сумму') - 0.1, 10],
+      [grow(box('card', ['qty1', 'total1', 'qty6', 'total6'], [12, 8]), 34, 0), W('check-1', 'сумму') - 0.1, T('check-2') - 0.35, 10],
+      [box('card', 'reqTotal', 6), W('check-1', 'сумма') + 0.1, T('check-2') - 0.35, 12],
+      [box('mismatch', 'issues', 6), T('check-2') + 0.15, S.check.end - 0.15, 12],
+      [box('mismatch', 'reqTotal', 6), W('check-2', 'накладная'), S.check.end - 0.15, 12],
+      [box('card', ['name2', 'onec2'], [12, 8]), W('map-1', 'находит') - 0.1, S.mapping.end - 0.2, 10],
+      [box('card', ['name6', 'onec6'], [12, 8]), W('map-1', 'справочнике'), S.mapping.end - 0.2, 10],
+      [box('card', 'reqNumber', 4), S.review.start + 0.9, W('review-1', 'скан') - 0.05, 12],
+      [box('review-1', 'region', 4), W('review-1', 'скан') + 0.1, W('review-1', 'совпадает') + 0.5, 8],
+      [box('review-1', 'reqNumber', 4), W('review-1', 'сравните') - 0.15, W('review-1', 'совпадает') + 0.5, 12],
+      [box('review-1', 'ok', 4), W('review-1', 'отметьте') - 0.25, W('review-1', 'совпадает') + 0.5, 10],
+      [box('review-done', 'reqs', [8, 8]), S.review.end - 0.9, S.review.end + 0.15, 14],
+      [box('ready', 'send', 5), S.onec.start + 0.25, tapSend + 0.3, 10],
+      [box('queued', 'panel', 6), tapSend + 0.35, W('onec-1', 'забирает') - 0.1, 14],
+      [box('sent', 'stepOnec', 6), W('onec-1', 'забирает'), W('onec-1', 'создаёт') + 0.3, 14],
+    ],
+    tap: [
+      [box('card', 'reqNumber', 0), W('review-1', 'поле') - 0.1],
+      [box('review-1', 'ok', 0), W('review-1', 'совпадает') + 0.2],
+      [box('ready', 'send', 0), tapSend],
+    ],
+    // Отметки «сошлось» у строк 1–6 — по очереди, пока подсвечены все строки.
+    oks: okRows.map((n, i) => {
+      const q = box('card', `qty${n}`, 0);
+      return { x: q.x - 36, y: q.y + q.h / 2 - 11, at: W('check-1', 'сумму') + i * 0.12, until: T('check-2') - 0.3 };
+    }),
+  };
+
+  // Формулы рядом с кабинетом: в координатах снимка, переводятся в кадр.
+  const r1 = D.star.items[0];
+  const tags = [
+    { shot: 'card', anchor: box('card', ['qty1', 'total1'], [0, 0]), side: 'above', from: W('check-1', 'количество') - 0.2, to: W('check-1', 'а') - 0.1,
+      html: `${qty(r1.quantity)} × ${money(r1.price)} <span class="eq">=</span> ${money(r1.total)} ${ico('check')}` },
+    { shot: 'card', anchor: box('card', 'reqTotal', 0), side: 'below', from: W('check-1', 'итог') - 0.3, to: T('check-2') - 0.35,
+      html: `Σ строк <span class="eq">=</span> итог ${money(D.star.total)} ${ico('check')}` },
+  ];
+
+  const side = {
+    photo: { eyebrow: 'Телефон, Telegram или почта', title: 'Сфотографируйте накладную', steps: [
+      ['Снимок в приложении', W('photo-1', 'телефоном')],
+      ['Или фото — боту в Telegram', W('photo-1', 'боту')],
+      ['Или письмом на почту', W('photo-1', 'письмом')],
+      ['ТОРГ-12, УПД, счёт, СФ', W('photo-2', 'ТОРГ-12')],
+    ] },
+    check: { eyebrow: 'Карточка накладной', title: 'Арифметика каждой строки', steps: [
+      ['Количество × цена = сумма', W('check-1', 'сумму')],
+      ['Сумма строк = итог', W('check-1', 'итог')],
+      ['Не сошлось — ждёт вас', W('check-2', 'ждёт'), 'в 1С сама не уйдёт', 'warn'],
+    ] },
+    mapping: { eyebrow: 'Ваш справочник 1С', title: 'Своя позиция у каждой строки', steps: [
+      ['Название поставщика → ваша позиция', W('map-1', 'находит')],
+      ['Подтверждённые пары запоминаются', W('map-2', 'запоминает')],
+      ['В следующий раз — сразу', W('map-2', 'сразу')],
+    ] },
+    review: { eyebrow: 'Карточка и скан рядом', title: 'Реквизит за реквизитом', steps: [
+      ['Нажмите на поле', W('review-1', 'нажмите')],
+      ['Скан откроется на нём', W('review-1', 'откроется')],
+      ['«Совпадает» — к следующему', W('review-1', 'совпадает')],
+    ] },
+    onec: { eyebrow: 'Обработка для 1С:УНФ', title: 'Приходная создаётся сама', steps: [
+      ['Отправить в 1С', tapSend],
+      ['Обработка забирает сама', W('onec-1', 'забирает')],
+      ['Товары, контрагент и фото', W('onec-1', 'товарами')],
+      ['Автопилот — в пределах суммы', W('onec-2', 'автопилот')],
+    ] },
+  };
+
+  // «Распознавание»: что и когда подсвечивается на скане.
+  const rowsFrom = W('read-1', 'все') - 0.1;
+  const rowsTo = T('read-1', 1) + 0.45;
+  const read = {
+    zoom: [
+      [S.read.start, 1, 620, 400],
+      [W('read-1', 'номер') - 0.45, 1, 620, 400],
+      [W('read-1', 'номер') + 0.15, 1.5, rbox('header:invoice_number').cx + 60, rbox('header:invoice_number').cy + 20],
+      [W('read-1', 'поставщика') - 0.35, 1.5, rbox('header:invoice_number').cx + 60, rbox('header:invoice_number').cy + 20],
+      [W('read-1', 'поставщика') + 0.3, 1.5, rbox('header:supplier').cx + 80, rbox('header:supplier').cy + 40],
+      [rowsFrom - 0.15, 1.5, rbox('header:supplier').cx + 80, rbox('header:supplier').cy + 40],
+      [rowsFrom + 0.55, 1.02, 620, 640],
+      [rowsTo, 1.02, 620, 790],
+    ],
+    frames: [
+      ['header:invoice_number', W('read-1', 'номер')],
+      ['header:invoice_date', W('read-1', 'дату')],
+      ['header:supplier', W('read-1', 'поставщика')],
+      ['header:supplier_inn', W('read-1', 'ИНН')],
+    ],
+    rowsFrom, rowsTo,
+    total: rowsTo - 0.05,
+    rows: [
+      ['Номер', D.star.number, W('read-1', 'номер'), true],
+      ['Дата', D.star.dateDot, W('read-1', 'дату'), true],
+      ['Поставщик', D.star.supplier, W('read-1', 'поставщика'), false],
+      ['ИНН', D.star.inn, W('read-1', 'ИНН'), true],
+      ['Строки', null, rowsFrom + 0.2, false],
+      ['Итого', `${money(D.star.total)}${NB}₽`, rowsTo - 0.05, false],
+    ],
+    done: T('read-2') - 0.1,
+    foot: W('read-2', 'около') - 0.2,
+  };
+
+  return { phone, laptop, tags, side, read, tapSend, tapCam, shutter };
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, parent) {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  if (parent) parent.appendChild(el);
+  return el;
+}
+
+/** «Прожектор» в координатах снимка: вуаль с вырезами (маска), кольцо и ореол. До трёх полей сразу. */
+const SPOT_N = 3;
+function mkSpot(canvas, dev, vp) {
+  const svg = svgEl('svg', { class: 'spot', width: vp.width, height: vp.height, viewBox: `0 0 ${vp.width} ${vp.height}` }, canvas);
+  const mask = svgEl('mask', { id: `spot-${dev}`, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: vp.width, height: vp.height }, svgEl('defs', {}, svg));
+  svgEl('rect', { x: 0, y: 0, width: vp.width, height: vp.height, fill: '#fff' }, mask);
+  const holes = [], glows = [], rings = [];
+  for (let i = 0; i < SPOT_N; i++) holes.push(svgEl('rect', { fill: '#000' }, mask));
+  const veil = svgEl('rect', { class: 'veil', x: 0, y: 0, width: vp.width, height: vp.height, mask: `url(#spot-${dev})` }, svg);
+  for (let i = 0; i < SPOT_N; i++) glows.push(svgEl('rect', { class: 'glow' }, svg));
+  for (let i = 0; i < SPOT_N; i++) rings.push(svgEl('rect', { class: 'ring' }, svg));
+  return { svg, veil, holes, glows, rings };
+}
+
+function setRect(el, x, y, w, h, r) {
+  el.setAttribute('x', x.toFixed(2));
+  el.setAttribute('y', y.toFixed(2));
+  el.setAttribute('width', Math.max(0, w).toFixed(2));
+  el.setAttribute('height', Math.max(0, h).toFixed(2));
+  el.setAttribute('rx', r.toFixed(2));
+}
+
+const VP = { laptop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
+// Левый верхний угол экрана устройства в кадре (рамка + отступ корпуса).
+const SCREEN = { laptop: { x: 110, y: 182, w: 1104, h: 690 }, phone: { x: 312, y: 112, w: 372, h: 805 } };
+const imgs = { laptop: {}, phone: {} };
+const layers = { laptop: {}, phone: {} };
+
+function setup(data) {
+  D = data;
+  for (const s of D.scenes) S[s.id] = s;
+  for (const l of D.lines) L[l.id] = l;
+  $('sprite').innerHTML = D.sprite;
+  SC = buildScript();
+  for (const dev of ['laptop', 'phone']) {
+    const canvas = $(`${dev}Canvas`);
+    const vp = VP[dev];
+    canvas.style.width = vp.width + 'px';
+    canvas.style.height = vp.height + 'px';
+    for (const [name] of SC[dev].screens) {
+      if (imgs[dev][name]) continue;
+      const img = new Image();
+      img.className = 'shot';
+      img.src = D.shotsUrl + name + '.png';
+      img.style.width = vp.width + 'px';
+      img.style.height = vp.height + 'px';
+      canvas.appendChild(img);
+      imgs[dev][name] = img;
+    }
+    // Слои поверх снимков создаются один раз, render только двигает их.
+    layers[dev].oks = (SC[dev].oks || []).map((o) => {
+      const el = document.createElement('div');
+      el.className = 'okmark';
+      el.innerHTML = ico('check');
+      el.style.left = o.x + 'px';
+      el.style.top = o.y + 'px';
+      canvas.appendChild(el);
+      return el;
+    });
+    layers[dev].spot = mkSpot(canvas, dev, vp);
+    const tap = document.createElement('div');
+    tap.className = 'tap';
+    tap.innerHTML = '<i class="ring"></i><i class="dot"></i>';
+    canvas.appendChild(tap);
+    layers[dev].tap = tap;
+  }
+  // Скан и миниатюры
+  $('scanImg').src = D.scanUrl;
+  $('vfImg').src = D.scanUrl;
+  for (const img of document.querySelectorAll('.scanThumb')) img.src = D.scanUrl;
+  const frames = $('frames');
+  layers.frames = SC.read.frames.map(([key, at]) => {
+    const el = document.createElement('div');
+    el.className = 'frame';
+    const b = rbox(key, 7);
+    Object.assign(el.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+    frames.appendChild(el);
+    return { el, at };
+  });
+  layers.rowFrames = D.star.items.map((_, i) => {
+    const el = document.createElement('div');
+    el.className = 'frame row';
+    const b = rbox(`row:${i + 1}`, 2);
+    Object.assign(el.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+    frames.appendChild(el);
+    return { el, b };
+  });
+  const tb = rbox('header:total_sum', 3);
+  const totalFrame = document.createElement('div');
+  totalFrame.className = 'frame';
+  Object.assign(totalFrame.style, { left: tb.x + 'px', top: tb.y + 'px', width: tb.w + 'px', height: tb.h + 'px' });
+  frames.appendChild(totalFrame);
+  layers.totalFrame = totalFrame;
+  $('rpRows').innerHTML = SC.read.rows.map(([label, value, , mono], i) =>
+    `<div class="rp-row" id="rp${i}"><span>${label}</span><b class="${mono ? 'mono' : ''}">${value ?? ''}</b><span class="ok">${ico('check')}</span></div>`).join('');
+
+  // Пары, запомненные для поставщика (строки, где название в накладной и позиция 1С разные)
+  const pairs = D.star.items.filter((r) => r.printed !== r.mapped).slice(0, 3);
+  $('memoSub').textContent = `для ${D.star.supplier}`;
+  $('memoList').innerHTML = pairs.map((r) => `<div class="li"><span class="from">${r.printed}</span>${ico('arrow-right')}<span class="to">${r.mapped}</span></div>`).join('');
+
+  // Приходная в 1С
+  $('doc1cTitle').textContent = `Приходная накладная ${D.onecRef}`;
+  $('doc1cSub').textContent = `1С:УНФ · вх. № ${D.star.number} от ${D.star.dateDot}`;
+  $('doc1cRows').innerHTML = [
+    ['Товары', `${D.star.items.length} строк · ${money(D.star.total)}${NB}₽`],
+    ['Контрагент', D.star.supplier],
+    ['Файл', `${icoS('clip')} фото накладной`],
+  ].map(([k, v], i) => `<div class="kv" id="d1c${i}"><span>${k}</span><b>${v}</b></div>`).join('');
+
+  // Платёжка: назначение платежа — по шаблону по умолчанию (миграции, renderPurpose)
+  $('payRows').innerHTML = [
+    ['Получатель', `${D.star.supplier} · ИНН ${D.star.inn}`],
+    ['Сумма', `<b class="sum">${money(D.star.total)}${NB}₽</b>`],
+    ['Назначение', `<span class="purpose">${D.purpose}</span>`],
+  ].map(([k, v]) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`).join('');
+
+  // Уведомления — как их пишет бот (telegramFormatter.ts): лента по накладной и отдельное о ценах.
+  const tl = D.thread;
+  $('msg1').innerHTML = `<div class="ln"><b>Накладная № ${D.star.number}</b></div>
+    <div class="ln">Поставщик: ${D.star.supplier}</div>
+    <div class="ln">Сумма: ${money(D.star.total)}${NB}₽</div>
+    <div class="gap"></div>
+    ${tl.map((s, i) => `<div class="ln hi" id="th${i}"><span class="st"><span class="ok">${ico('check')}</span>${icoS('hourglass').replace('class="ico s"', 'class="ico s wait"')}</span><span>${s.label}</span><span class="time">${s.time}</span></div>`).join('')}`;
+  const el = D.elevated;
+  $('msg2').innerHTML = `<div class="ln"><span class="wr">${ico('warning')}</span><b>Повышенные цены в накладной</b></div>
+    <div class="ln">Накладная: ${D.star.number}</div>
+    <div class="ln">Поставщик: ${D.star.supplier}</div>
+    <div class="gap"></div>
+    <div class="ln">Найдено 1 позиция дороже обычного:</div>
+    <div class="ln">• ${el.name} — ${money(el.price)}${NB}₽/${el.unit} (обычно ${money(el.median)}${NB}₽, +${el.pct}%)</div>`;
+
+  $('tgTime').textContent = D.thread[0].time;
+  $('site').textContent = D.site;
+  $('outroUrl').textContent = D.site;
+  $('outroMail').textContent = D.email;
+
+  // Субтитры: слова — отдельные span, подсвечиваются по отметкам озвучки.
+  // Тире держится за слово перед ним: строка с тире не начинается.
+  for (const l of D.lines) {
+    l.html = l.words.map((w) => `<span class="w">${w.w.replace(/ —/g, `${NB}—`)}</span>`).join(' ').replace(/ <span class="w">—<\/span>/g, `${NB}<span class="w">—</span>`);
+  }
+  return Promise.all([...document.images].map((i) => (i.complete ? null : i.decode().catch(() => null)))).then(() => document.fonts.ready).then(() => true);
+}
+
+// ---------- Кадр ----------
+function sceneAt(t) {
+  return D.scenes.find((s) => t >= s.start && t < s.end) || D.scenes[D.scenes.length - 1];
+}
+
+function zoomAt(keys, t, def) {
+  if (!keys || !keys.length) return def;
+  if (t <= keys[0][0]) return keys[0].slice(1);
+  if (t >= keys[keys.length - 1][0]) return keys[keys.length - 1].slice(1);
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [a, za, xa, ya] = keys[i];
+    const [b, zb, xb, yb] = keys[i + 1];
+    if (t >= a && t <= b) {
+      const k = b > a ? easeInOut(seg(t, a, b)) : 1;
+      return [lerp(za, zb, k), lerp(xa, xb, k), lerp(ya, yb, k)];
+    }
+  }
+  return def;
+}
+
+/** Масштаб и сдвиг холста: ширина снимка — во всю ширину окна, приближение z к точке (fx, fy), без выхода за края. */
+function fit(vpW, vpH, SW, SH, [z, fx, fy]) {
+  const sc = (SW / vpW) * z;
+  const tx = clamp(SW / 2 - fx * sc, SW - vpW * sc, 0);
+  const ty = clamp(SH / 2 - fy * sc, Math.min(0, SH - vpH * sc), 0);
+  return { tx, ty, sc };
+}
+
+/** Появление на отрезке [a, b]: вход снизу, уход вверх. */
+function presence(t, a, b, inDur = 0.7, outDur = 0.45) {
+  if (t < a - 0.01 || t > b + 0.01) return { vis: 0, dy: 0 };
+  const kin = easeOut(seg(t, a, a + inDur));
+  const kout = 1 - easeIn(seg(t, b - outDur, b));
+  return { vis: Math.min(kin, kout), dy: (1 - kin) * 80 + (1 - kout) * -40 };
+}
+
+function show(el, k, dy = 0, scale = 1) {
+  el.style.opacity = k;
+  el.style.visibility = k > 0.001 ? 'visible' : 'hidden';
+  el.style.transform = `translateY(${dy}px)${scale !== 1 ? ` scale(${scale})` : ''}`;
+}
+
+function renderDevice(dev, t) {
+  const s = SC[dev];
+  const L2 = layers[dev];
+  const el = $(dev);
+  const { vis, dy } = presence(t, s.range[0], s.range[1]);
+  el.style.opacity = vis;
+  el.style.transform = `translateY(${dy}px) scale(${0.96 + 0.04 * vis})`;
+  el.style.visibility = vis > 0.001 ? 'visible' : 'hidden';
+  L2.vis = vis;
+  if (vis <= 0.001) return;
+
+  // Снимки: начавшийся позже — выше, под ним — предыдущий (смена — наплыв).
+  const latest = new Map();
+  for (const [name, at] of s.screens) if (t >= at) latest.set(name, at);
+  const order = [...latest.entries()].sort((a, b) => a[1] - b[1]);
+  for (const img of Object.values(imgs[dev])) { img.style.opacity = 0; img.style.zIndex = 0; }
+  order.forEach(([name, at], i) => {
+    const img = imgs[dev][name];
+    img.style.opacity = i === 0 ? 1 : easeOut(seg(t, at, at + 0.35));
+    img.style.zIndex = i + 1;
+  });
+  const top = order.length ? order[order.length - 1][0] : null;
+  const vp = VP[dev], scr = SCREEN[dev];
+  const view = fit(vp.width, vp.height, scr.w, scr.h, zoomAt(s.zoom, t, [1, vp.width / 2, vp.height / 2]));
+  $(`${dev}Canvas`).style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.sc})`;
+  L2.view = view;
+  L2.top = top;
+
+  (s.oks || []).forEach((o, i) => {
+    const k = easeOut(seg(t, o.at, o.at + 0.25)) * (1 - seg(t, o.until - 0.2, o.until));
+    const okEl = L2.oks[i];
+    okEl.style.zIndex = 65;
+    okEl.style.opacity = k;
+    okEl.style.transform = `scale(${0.5 + 0.5 * k})`;
+  });
+
+  renderSpot(L2.spot, s.hl || [], t, view.sc);
+
+  const tap = (s.tap || []).find(([, at]) => t > at - 0.25 && t < at + 0.55);
+  if (tap) {
+    const [b, at] = tap;
+    L2.tap.style.display = 'block';
+    L2.tap.style.zIndex = 70;
+    L2.tap.style.left = b.cx + 'px';
+    L2.tap.style.top = b.cy + 'px';
+    const dot = L2.tap.querySelector('.dot');
+    const ring = L2.tap.querySelector('.ring');
+    const press = seg(t, at - 0.25, at);
+    dot.style.opacity = Math.min(easeOut(press * 2), 1 - seg(t, at + 0.25, at + 0.55));
+    dot.style.transform = `scale(${(1.25 - 0.35 * easeOut(press)) / view.sc * (dev === 'laptop' ? 1 : 1)})`;
+    const grow = seg(t, at, at + 0.55);
+    ring.style.opacity = grow > 0 ? 1 - grow : 0;
+    ring.style.transform = `scale(${(1 + 2.2 * easeOut(grow)) / view.sc})`;
+  } else {
+    L2.tap.style.display = 'none';
+  }
+}
+
+/** Точка снимка → кадр (для подсказок поверх устройства). */
+function toStage(dev, x, y) {
+  const v = layers[dev].view, scr = SCREEN[dev];
+  return { x: scr.x + v.tx + x * v.sc, y: scr.y + v.ty + y * v.sc };
+}
+
+/**
+ * Подсветка полей. Соседние подсветки перетекают одна в другую, вуаль держится
+ * на всю цепочку — без мигания. Толщина кольца — в пикселях кадра при любом приближении.
+ */
+const SPOT = { veil: 0.6, fade: 0.3, ring: 2, glow: 7, grow: 8 };
+function renderSpot(sp, list, t, sc) {
+  const f = SPOT.fade / 2;
+  const on = list
+    .map(([b, a, e, radius]) => ({ b, a, e, radius, k: win(t, a - f, e + f, SPOT.fade) }))
+    .filter((h) => h.k > 0.001)
+    .slice(0, SPOT_N);
+  const chains = [];
+  for (const [, a, e] of [...list].sort((x, y) => x[1] - y[1])) {
+    const last = chains[chains.length - 1];
+    if (last && a - last[1] < 1) last[1] = Math.max(last[1], e);
+    else chains.push([a, e]);
+  }
+  const v = Math.max(0, ...chains.map(([a, e]) => win(t, a - f, e + f, SPOT.fade)), ...on.map((h) => h.k));
+  sp.svg.style.display = v > 0.001 ? 'block' : 'none';
+  sp.svg.style.zIndex = 60;
+  if (v <= 0.001) return;
+  sp.veil.style.opacity = SPOT.veil * v;
+  const ringW = SPOT.ring / sc;
+  const glowW = SPOT.glow / sc;
+  for (let i = 0; i < SPOT_N; i++) {
+    const h = on[i];
+    if (!h) {
+      sp.holes[i].setAttribute('width', 0);
+      sp.rings[i].style.opacity = 0;
+      sp.glows[i].style.opacity = 0;
+      continue;
+    }
+    const g = (SPOT.grow / sc) * (1 - easeOut(seg(t, h.a - f, h.a - f + 0.45)));
+    const r = (h.radius || 12) + g;
+    const x = h.b.x - g, y = h.b.y - g, w = h.b.w + 2 * g, hh = h.b.h + 2 * g;
+    setRect(sp.holes[i], x, y, w, hh, r);
+    sp.holes[i].setAttribute('fill-opacity', Math.min(1, h.k / v).toFixed(3));
+    setRect(sp.rings[i], x, y, w, hh, r);
+    sp.rings[i].setAttribute('stroke-width', ringW.toFixed(3));
+    sp.rings[i].style.opacity = h.k;
+    const o = ringW / 2 + glowW / 2;
+    setRect(sp.glows[i], x - o, y - o, w + 2 * o, hh + 2 * o, r + o);
+    sp.glows[i].setAttribute('stroke-width', glowW.toFixed(3));
+    sp.glows[i].style.opacity = h.k;
+  }
+}
+
+/** Видоискатель и вспышка в «Фото». */
+function renderPhoneExtras(t) {
+  const v = SC.phone.vf;
+  const k = easeOut(seg(t, v.from, v.from + 0.35)) * (1 - easeOut(seg(t, v.to - 0.05, v.to + 0.3)));
+  show($('vf'), k);
+  $('vf').style.transform = `scale(${1.04 - 0.04 * easeOut(seg(t, v.from, v.from + 0.5))})`;
+  const press = seg(t, v.shutter - 0.18, v.shutter) - seg(t, v.shutter, v.shutter + 0.2);
+  $('vfShutter').style.transform = `scale(${1 - 0.1 * clamp(press)})`;
+  const fl = seg(t, v.shutter, v.shutter + 0.45);
+  $('vfFlash').style.opacity = fl <= 0 || fl >= 1 ? 0 : 0.85 * (1 - easeOut(fl));
+}
+
+/** Каналы приёма и типы документов справа от телефона. */
+function renderPhotoCards(t) {
+  const end = T('photo-2') - 0.05;
+  const kT = win(t, W('photo-1', 'боту') - 0.3, end, 0.35);
+  show($('chTg'), kT, (1 - easeOut(seg(t, W('photo-1', 'боту') - 0.3, W('photo-1', 'боту') + 0.3))) * 30);
+  $('tgReply').style.opacity = easeOut(seg(t, W('photo-1', 'боту') + 0.5, W('photo-1', 'боту') + 0.8));
+  const kM = win(t, W('photo-1', 'письмом') - 0.3, end, 0.35);
+  show($('chMail'), kM, (1 - easeOut(seg(t, W('photo-1', 'письмом') - 0.3, W('photo-1', 'письмом') + 0.3))) * 30);
+  const kD = win(t, T('photo-2') + 0.05, S.photo.end, 0.35);
+  show($('docs'), kD);
+  ['ТОРГ-12', 'УПД', 'счёт', 'счёт-фактура'].forEach((w, i) => {
+    const at = W('photo-2', w) - 0.15;
+    const k = easeOut(seg(t, at, at + 0.35));
+    const tile = $(`doc${i + 1}`);
+    tile.style.opacity = 0.25 + 0.75 * k;
+    tile.style.transform = `translateY(${(1 - k) * 14}px)`;
+    tile.style.borderColor = k > 0.5 ? 'var(--accent-line)' : 'var(--line)';
+  });
+}
+
+/** «Распознавание»: скан с подсветкой и колонка прочитанного. */
+function renderRead(t) {
+  const sc = S.read, R = SC.read;
+  const { vis, dy } = presence(t, sc.start, sc.end);
+  show($('viewer'), vis, dy, 0.97 + 0.03 * vis);
+  const pr = presence(t, sc.start + 0.15, sc.end);
+  show($('rp'), pr.vis, pr.dy);
+  if (vis <= 0.001) return;
+  const view = fit(SCAN.width, SCAN.height, 1140, 710, zoomAt(R.zoom, t, [1, 620, 400]));
+  $('scanCanvas').style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.sc})`;
+  for (const f of layers.frames) {
+    const k = easeOut(seg(t, f.at - 0.1, f.at + 0.25));
+    f.el.style.opacity = k;
+    f.el.style.transform = `scale(${1.15 - 0.15 * k})`;
+  }
+  const rows = layers.rowFrames;
+  const y0 = rows[0].b.y, y1 = rows[rows.length - 1].b.y + rows[rows.length - 1].b.h;
+  const p = seg(t, R.rowsFrom, R.rowsTo);
+  const yLine = lerp(y0 - 40, y1 + 10, easeInOut(p));
+  const line = $('scanline');
+  line.style.top = (yLine - 54) + 'px';
+  line.style.opacity = p > 0 && p < 1 ? 1 : 0;
+  let read = 0;
+  rows.forEach(({ el, b }) => {
+    const passed = yLine >= b.y + b.h / 2;
+    if (passed) read++;
+    el.style.opacity = passed ? 1 : 0;
+  });
+  const kt = easeOut(seg(t, R.total, R.total + 0.3));
+  layers.totalFrame.style.opacity = kt;
+  // Статус: «Читаем фото» → «Распознано за 31 с»
+  const kd = easeOut(seg(t, R.done, R.done + 0.35));
+  $('stReading').style.opacity = 1 - kd;
+  $('stDone').style.opacity = kd;
+  R.rows.forEach(([, , at], i) => {
+    const row = $(`rp${i}`);
+    const k = easeOut(seg(t, at - 0.05, at + 0.3));
+    row.querySelector('b').style.opacity = k;
+    row.querySelector('b').style.transform = `translateX(${(1 - k) * 12}px)`;
+    row.querySelector('.ok').style.opacity = k;
+    row.querySelector('.ok').style.transform = `scale(${0.6 + 0.4 * k})`;
+  });
+  // Строки: счётчик растёт вместе с линией
+  const rowsEl = $('rp4').querySelector('b');
+  rowsEl.textContent = read ? `${read} из ${D.star.items.length}` : '';
+  $('rp4').querySelector('.ok').style.opacity = read === D.star.items.length ? 1 : 0;
+  rowsEl.style.opacity = read ? 1 : 0;
+  rowsEl.style.transform = 'none';
+  const kf = easeOut(seg(t, R.foot, R.foot + 0.4));
+  $('rpFoot').style.opacity = kf;
+  $('rpFoot').style.transform = `translateY(${(1 - kf) * 10}px)`;
+}
+
+/** Формулы и карточки поверх кабинета. */
+function renderOverlays(t) {
+  const lap = layers.laptop;
+  // Формулы проверки
+  const tagEl = $('tag');
+  const tg = SC.tags.find((x) => t >= x.from - 0.25 && t <= x.to + 0.25 && lap.top === x.shot);
+  if (tg && lap.vis > 0.5 && lap.view) {
+    if (tagEl.dataset.k !== String(SC.tags.indexOf(tg))) {
+      tagEl.dataset.k = String(SC.tags.indexOf(tg));
+      tagEl.innerHTML = tg.html;
+    }
+    const k = win(t, tg.from - 0.1, tg.to + 0.1, 0.25) * lap.vis;
+    const a = tg.anchor;
+    const right = toStage('laptop', a.x + a.w, tg.side === 'above' ? a.y : a.y + a.h);
+    const w = tagEl.offsetWidth, h = tagEl.offsetHeight;
+    const x = tg.side === 'above' ? right.x - w : toStage('laptop', a.cx, 0).x - w / 2;
+    const y = tg.side === 'above' ? right.y - h - 12 : right.y + 12;
+    tagEl.style.opacity = k;
+    tagEl.style.visibility = k > 0.001 ? 'visible' : 'hidden';
+    tagEl.style.transform = `translate(${x}px, ${y + (1 - k) * 8}px)`;
+  } else {
+    tagEl.style.opacity = 0;
+    tagEl.style.visibility = 'hidden';
+  }
+  // «Пары запомнены»
+  const m0 = W('map-2', 'запоминает') - 0.25;
+  const km = win(t, m0, S.mapping.end - 0.05, 0.35);
+  show($('memo'), km, (1 - easeOut(seg(t, m0, m0 + 0.4))) * 30);
+  $('memoFoot').style.opacity = easeOut(seg(t, W('map-2', 'сразу') - 0.15, W('map-2', 'сразу') + 0.25));
+  // Приходная в 1С
+  const d0 = W('onec-1', 'создаёт') - 0.15;
+  const kd = win(t, d0, T('onec-2') - 0.05, 0.35);
+  show($('doc1c'), kd, (1 - easeOut(seg(t, d0, d0 + 0.45))) * 34);
+  ['товарами', 'контрагентом', 'фото'].forEach((w, i) => {
+    const at = W('onec-1', w) - 0.1;
+    const k = easeOut(seg(t, at, at + 0.3));
+    const row = $(`d1c${i}`);
+    row.style.opacity = 0.2 + 0.8 * k;
+    row.querySelector('b').style.color = k > 0.5 ? 'var(--text)' : 'var(--faint)';
+  });
+  // Автопилот
+  const a0 = T('onec-2') - 0.05;
+  const ka = win(t, a0, S.onec.end - 0.1, 0.35);
+  show($('auto'), ka, (1 - easeOut(seg(t, a0, a0 + 0.45))) * 34);
+  const kOn = easeOut(seg(t, W('onec-2', 'отправлять') - 0.1, W('onec-2', 'отправлять') + 0.25));
+  const tg1 = $('tg1');
+  tg1.style.background = `rgb(${lerp(212, 26, kOn)}, ${lerp(212, 110, kOn)}, ${lerp(212, 216, kOn)})`;
+  tg1.querySelector('i').style.transform = `translateX(${18 * kOn}px)`;
+  for (const id of ['tg2', 'tg3']) {
+    $(id).style.background = 'var(--accent)';
+    $(id).querySelector('i').style.transform = 'translateX(18px)';
+  }
+  const kl = easeOut(seg(t, W('onec-2', 'пределах') - 0.1, W('onec-2', 'пределах') + 0.3));
+  $('autoLimit').style.borderColor = kl > 0.5 ? 'var(--accent)' : 'var(--line)';
+  $('autoLimit').style.boxShadow = `0 0 0 ${4 * kl}px rgba(26, 110, 216, 0.12)`;
+  $('autoOn').style.opacity = 0.35 + 0.65 * kOn;
+}
+
+/** «Оплата и уведомления» */
+function renderPay(t) {
+  const sc = S.pay;
+  const p1 = presence(t, sc.start + 0.1, sc.end);
+  show($('pay'), p1.vis, p1.dy);
+  // Пока говорят о платёжке — она одна по центру; к уведомлениям уходит влево,
+  // справа входит бот. Пара карточек — по центру кадра.
+  const slide = easeInOut(seg(t, T('pay-2') - 0.7, T('pay-2') - 0.05));
+  const tgW = $('tg').offsetWidth;
+  const left = (1920 - (820 + 60 + tgW)) / 2;
+  $('pay').style.left = `${lerp((1920 - 820) / 2, left, slide)}px`;
+  $('pay').style.top = `${lerp(262, 240, slide)}px`;
+  $('pay').style.transformOrigin = '50% 0';
+  $('pay').style.transform = `translateY(${p1.dy}px) scale(${lerp(1.12, 1, slide)})`;
+  $('tg').style.left = `${left + 880}px`;
+  const ks = easeOut(seg(t, W('pay-1', 'подписываете') - 0.15, W('pay-1', 'подписываете') + 0.3));
+  $('paySign').style.opacity = ks;
+  $('paySign').style.transform = `translateY(${(1 - ks) * 10}px)`;
+  const p2 = presence(t, T('pay-2') - 0.45, sc.end);
+  show($('tg'), p2.vis, p2.dy);
+  // Лента: «Распознана» и «Отправлена в 1С» загораются, когда о них говорят.
+  const marks = [null, W('pay-2', 'распознавании'), null, W('pay-2', 'отправке')];
+  D.thread.forEach((s, i) => {
+    const row = $(`th${i}`);
+    const at = marks[i];
+    const done = at == null ? 1 : easeOut(seg(t, at - 0.1, at + 0.2));
+    // Ожидание показываем только у «Отправлена в 1С» (до слова «отправке»).
+    const waiting = i === 3 ? 1 - done : 0;
+    row.querySelector('.ok').style.opacity = i === 3 ? done : 1;
+    row.querySelector('.ok').style.transform = `scale(${i === 3 ? 0.6 + 0.4 * done : 1})`;
+    row.querySelector('.wait').style.display = i === 3 ? '' : 'none';
+    row.querySelector('.wait').style.opacity = waiting;
+    const hi = at == null ? 0 : win(t, at - 0.1, at + 1.2, 0.25);
+    row.style.background = `rgba(26, 110, 216, ${0.12 * hi})`;
+    row.querySelector('.time').style.opacity = i === 3 ? done : 1;
+  });
+  // Сообщение о ценах приходит в чат: место под него растёт, потом оно проявляется.
+  const m2 = W('pay-2', 'ценах') - 0.35;
+  const g = easeInOut(seg(t, m2, m2 + 0.35));
+  const k2 = easeOut(seg(t, m2 + 0.15, m2 + 0.55));
+  const wrap = $('msg2wrap');
+  wrap.style.height = `${g * $('msg2').offsetHeight + g * 14}px`;
+  $('msg2').style.opacity = k2;
+  $('msg2').style.transform = `translateY(${(1 - k2) * 14}px)`;
+}
+
+function renderSide(t, cur) {
+  const side = $('side');
+  const s = SC.side[cur.id];
+  if (!s) { side.style.opacity = 0; side.style.visibility = 'hidden'; return; }
+  const a = cur.start, b = cur.end;
+  side.style.visibility = 'visible';
+  side.style.opacity = win(t, a + 0.1, b, 0.4);
+  side.style.transform = `translateX(${(1 - easeOut(seg(t, a + 0.1, a + 0.6))) * 40}px)`;
+  if (side.dataset.scene !== cur.id) {
+    side.dataset.scene = cur.id;
+    $('sideEyebrow').textContent = s.eyebrow;
+    $('sideTitle').textContent = s.title;
+    $('steps').innerHTML = s.steps.map(([label, , sub, tone], i) =>
+      `<li class="step${tone ? ` ${tone}` : ''}"><span class="b"><span class="num">${String(i + 1).padStart(2, '0')}</span><span class="ok">${ico(tone === 'warn' ? 'warning' : 'check')}</span></span><span class="tx">${label}${sub ? `<span class="sub">${sub}</span>` : ''}</span></li>`).join('');
+  }
+  const items = [...$('steps').children];
+  s.steps.forEach(([, at], i) => {
+    const li = items[i];
+    const showK = easeOut(seg(t, a + 0.25 + i * 0.08, a + 0.65 + i * 0.08));
+    const on = seg(t, at - 0.1, at + 0.25);
+    li.style.opacity = (0.4 + 0.6 * easeOut(on)) * showK;
+    li.style.transform = `translateX(${(1 - showK) * 24}px)`;
+    const ok = li.querySelector('.ok');
+    ok.style.opacity = easeOut(on);
+    ok.style.transform = `scale(${0.6 + 0.4 * easeOut(on)})`;
+    const sub = li.querySelector('.sub');
+    if (sub) sub.style.opacity = easeOut(seg(t, at + 0.1, at + 0.5));
+  });
+}
+
+function renderCaption(t) {
+  const cap = $('cap');
+  const line = D.lines.find((l) => t >= l.start - 0.1 && t < l.end + 0.25);
+  if (!line || cap.style.visibility === 'hidden') { cap.style.opacity = 0; return; }
+  if (cap.dataset.id !== line.id) {
+    cap.dataset.id = line.id;
+    cap.innerHTML = line.html;
+  }
+  cap.style.opacity = win(t, line.start - 0.1, line.end + 0.25, 0.15);
+  [...cap.children].forEach((sp, i) => sp.classList.toggle('on', line.words[i].t <= t + 0.04));
+}
+
+function renderIntro(t) {
+  const s = S.intro;
+  const out = 1 - easeIn(seg(t, s.end - 0.5, s.end));
+  const inB = easeOut(seg(t, 0.15, 0.95));
+  $('intro').style.opacity = Math.min(1, out);
+  $('intro').style.visibility = t < s.end ? 'visible' : 'hidden';
+  $('introBrand').style.opacity = inB;
+  $('introBrand').style.transform = `translateY(${(1 - inB) * 24}px) scale(${0.94 + 0.06 * inB})`;
+  const kk = easeOut(seg(t, 0.55, 1.25));
+  $('introKicker').style.opacity = kk;
+  const k1 = easeOut(seg(t, T('intro-1') - 0.05, T('intro-1') + 0.6));
+  $('introTitle').style.opacity = k1;
+  $('introTitle').style.transform = `translateY(${(1 - k1) * 26}px)`;
+  // Путь накладной — вместе со второй фразой: «распознаёт… готовит приходную… в 1С»
+  const flows = [
+    ['flow1', T('intro-2') - 0.1],
+    ['flowA1', W('intro-2', 'распознаёт') - 0.25],
+    ['flow2', W('intro-2', 'распознаёт') - 0.15],
+    ['flowA2', W('intro-2', 'готовит') - 0.1],
+    ['flow3', W('intro-2', 'готовит')],
+  ];
+  for (const [id, at] of flows) {
+    const k = easeOut(seg(t, at, at + 0.5));
+    $(id).style.opacity = k;
+    $(id).style.transform = `translateY(${(1 - k) * 18}px)`;
+  }
+  // Логотип в углу — после заставки, до финала.
+  const kb = easeOut(seg(t, s.end - 0.2, s.end + 0.5)) * (1 - easeIn(seg(t, S.outro.start, S.outro.start + 0.4)));
+  $('brand').style.opacity = kb;
+}
+
+function renderOutro(t) {
+  const s = S.outro;
+  const k = easeOut(seg(t, s.start + 0.15, s.start + 0.9));
+  $('outro').style.opacity = k;
+  $('outro').style.visibility = t >= s.start ? 'visible' : 'hidden';
+  $('outroBrand').style.transform = `translateY(${(1 - k) * 26}px)`;
+  const k1 = easeOut(seg(t, s.start + 0.45, s.start + 1.1));
+  $('outroTitle').style.opacity = k1;
+  $('outroTitle').style.transform = `translateY(${(1 - k1) * 20}px)`;
+  [['op1', W('outro-1', 'открытая')], ['op2', W('outro-1', 'тарифы')], ['op3', W('outro-1', 'карта')]].forEach(([id, at]) => {
+    const kp = easeOut(seg(t, at - 0.15, at + 0.35));
+    $(id).style.opacity = kp;
+    $(id).style.transform = `translateY(${(1 - kp) * 16}px)`;
+  });
+  const c0 = W('outro-2', 'на') - 0.1;
+  const k3 = easeOut(seg(t, c0, c0 + 0.6));
+  $('outroContact').style.opacity = k3;
+  $('outroContact').style.transform = `translateY(${(1 - k3) * 20}px) scale(${0.97 + 0.03 * k3})`;
+}
+
+function renderChip(t, cur) {
+  const chip = $('chip');
+  const idx = CH.indexOf(cur.id);
+  if (idx < 0) { chip.style.opacity = 0; chip.style.visibility = 'hidden'; return; }
+  chip.style.visibility = 'visible';
+  if (chip.dataset.scene !== cur.id) {
+    chip.dataset.scene = cur.id;
+    $('chipN').textContent = String(idx + 1).padStart(2, '0');
+    $('chipT').textContent = S[cur.id].title;
+  }
+  chip.style.opacity = win(t, cur.start, cur.end, 0.3);
+  chip.style.transform = `translateY(${(1 - easeOut(seg(t, cur.start, cur.start + 0.4))) * -12}px)`;
+  $('chipBar').style.width = `${((idx + seg(t, cur.start, cur.end)) / CH.length) * 100}%`;
+}
+
+function render(t) {
+  const cur = sceneAt(t);
+  renderIntro(t);
+  renderOutro(t);
+  renderChip(t, cur);
+  renderDevice('laptop', t);
+  renderDevice('phone', t);
+  renderPhoneExtras(t);
+  renderPhotoCards(t);
+  renderRead(t);
+  renderOverlays(t);
+  renderPay(t);
+  renderSide(t, cur);
+  renderCaption(t);
+  $('site').style.opacity = cur.id === 'intro' || cur.id === 'outro' ? 0 : 1;
+  return true;
+}
+window.setup = setup;
+window.render = render;
+</script>
+</body>
+</html>
