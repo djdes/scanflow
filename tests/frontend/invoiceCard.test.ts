@@ -53,6 +53,14 @@ describe('состояния шагов', () => {
     expect(s.onec).toMatchObject({ state: 'queued', hint: 'ждёт загрузки в 1С' });
     expect(card.defaultStep(s)).toBe('pay');
   });
+  it('после получения накладной в 1С скрывает отзыв до подтверждения', () => {
+    const panel = { innerHTML: '' };
+    const c = runInNewContext(`${script}\nInvoiceCard;`, { App, document: { getElementById: () => panel } });
+    c.inv = base({ approved_for_1c: 1, onec_pulled_at: '2026-12-18 10:36:11' });
+    c.renderOnecPanel();
+    expect(panel.innerHTML).toContain('Ждём подтверждения');
+    expect(panel.innerHTML).not.toContain('unapproveForOneC');
+  });
   it('в 1С: короткая ссылка на документ; не проведён — пометка', () => {
     const ref = 'Приходная накладная 2644 (вх. 17-0605773) от 07.10.2026';
     expect(card.stepStates(base({ status: 'sent_to_1c', onec_status: 'posted', onec_document_ref: ref }), sber, null).onec)

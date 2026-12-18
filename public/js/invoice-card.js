@@ -67,7 +67,7 @@ const InvoiceCard = {
       const ref = this.shortDocRef(inv.onec_document_ref);
       onec = { state: 'done', hint: inv.onec_status === 'created' ? `${ref || 'документ создан'} · не проведён` : (ref || 'загружена в 1С') };
     } else if (['error', 'rejected'].includes(inv.onec_status)) onec = { state: 'error', hint: '1С не приняла накладную' };
-    else if (inv.approved_for_1c) onec = { state: 'queued', hint: 'ждёт загрузки в 1С' };
+    else if (inv.approved_for_1c) onec = { state: 'queued', hint: inv.onec_pulled_at ? 'ждёт подтверждения 1С' : 'ждёт загрузки в 1С' };
     else {
       const n = this.unmappedCount(inv);
       // Строка без позиции 1С — то же, что красное «Позиция 1С не выбрана» в строке и
@@ -262,6 +262,8 @@ const InvoiceCard = {
       body = row('ok', `Загружена в 1С${ref ? `: ${ref}` : ''}`,
         inv.onec_status === 'created' ? `${when}${when ? ' · ' : ''}документ создан, но не проведён — проведите его в 1С` : when,
         `<button type="button" class="ic-link" onclick="Invoices.resetStatus(${inv.id})">Сбросить статус «В 1С»</button>`);
+    } else if (s.state === 'queued' && inv.onec_pulled_at) {
+      body = row('blue', '1С забрала накладную', 'Ждём подтверждения из 1С. Повторно отправлять не нужно.');
     } else if (s.state === 'queued') {
       body = row('blue', 'Ждёт загрузки в 1С', '1С забирает очередь раз в минуту. Пока не забрала — отправку можно отозвать.',
         `<button type="button" class="btn btn-outline btn-sm" onclick="Invoices.unapproveForOneC(${inv.id})">Отозвать отправку</button>`);

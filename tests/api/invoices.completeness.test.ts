@@ -80,6 +80,26 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('invoice page compl
     expect((await invoiceRepo.getById(missing))!.onec_pulled_at).toBeNull();
   });
 
+  it('only retries MAG with a handler that reuses the receipt, even if a confirmation is lost', async () => {
+    const id = await createInvoice([1], { approved: 1 });
+    const poll = () => request(app).get('/api/invoices/pending').set('X-API-Key', 'complete1');
+    const post = (action: string) => request(app).post(`/api/invoices/${id}/${action}`).set('X-API-Key', 'complete1');
+    expect((await poll()).body.count).toBe(1);
+    await post('send').expect(200);
+    await post('unapprove').expect(409);
+    await post('reset').expect(409);
+    expect((await poll().set('X-ScanFlow-Idempotency', 'sfid-v1')).body.count).toBe(0);
+    await getDb().prepare('UPDATE invoices SET onec_pulled_at = NOW() - INTERVAL 4 MINUTE WHERE id = ?').run(id);
+    expect((await poll()).body.total).toBe(0);
+    const retry = await poll().set('X-ScanFlow-Idempotency', 'sfid-v1');
+    expect(retry.body.data.map((r: { id: number }) => r.id)).toEqual([id]);
+    const replies = await Promise.all([post('confirm'), post('confirm')]);
+    expect(replies.map(r => r.body.data.already_sent).sort()).toEqual([false, true]);
+    await invoiceRepo.approveForOneC(id);
+    expect((await invoiceRepo.getById(id))!.approved_for_1c).toBe(0);
+    expect((await poll().set('X-ScanFlow-Idempotency', 'sfid-v1')).body.count).toBe(0);
+  });
+
   it('uses the same SQL and pure rule for gaps, duplicates, unknown numbers and XML documents', async () => {
     const cases = [
       { numbers: [1, 2, 5] }, { numbers: [1, 2, 2, 3] }, { numbers: [1, 1, 3] },

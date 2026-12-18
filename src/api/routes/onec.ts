@@ -232,6 +232,7 @@ onecExchangeRouter.get('/status', async (req: Request, res: Response) => {
 const shouldLogPoll = createPollLogGate();
 
 onecExchangeRouter.get('/invoices/pending', async (req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store');
   const limitRaw = Number(req.query.limit);
   const offsetRaw = Number(req.query.offset);
   const result = await invoiceRepo.getPendingWithItems({

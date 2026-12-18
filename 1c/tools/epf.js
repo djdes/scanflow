@@ -2,6 +2,7 @@
 // Обновление обработки КНД_ЗагрузкаНакладныхСканер без Конфигуратора.
 //
 //   node 1c/tools/epf.js build  <база.epf> <новая.epf>   — модуль объекта из исходника → в копию собранной обработки
+//   node 1c/tools/epf.js build-mag <MAG-1.0.epf> <новая.epf> — только защита от дублей в отдельной версии MAG
 //   node 1c/tools/epf.js backup <файл.epf>               — скачать обработку, которая сейчас стоит в 1С
 //   node 1c/tools/epf.js check  <файл.epf>               — подключить и скомпилировать в 1С, ничего не записывая
 //   node 1c/tools/epf.js deploy <файл.epf>               — записать в «Дополнительные отчёты и обработки»
@@ -20,7 +21,8 @@ const OBJECT_NAME = 'КНД_ЗагрузкаНакладныхСканер';
 const BLOCK_RX = /\r\n[0-9a-f]{8} [0-9a-f]{8} [0-9a-f]{8} \r\n/g;
 const blocks = (buf) => [...buf.toString('latin1').matchAll(BLOCK_RX)].map(m => m.index + ':' + m[0].trim());
 
-function build(basePath, outPath) {
+function build(basePath, outPath, mag = false) {
+  if (path.resolve(basePath) === path.resolve(outPath)) throw new Error('нельзя перезаписать исходную обработку');
   const src = fs.readFileSync(basePath);
   const outer = v8.parse(src);
   if (!v8.build(outer).equals(src)) throw new Error('внешний контейнер не воспроизводится — формат не тот, собирайте в Конфигураторе');
@@ -36,7 +38,8 @@ function build(basePath, outPath) {
   if (re.length !== innerRaw.length || blocks(re).join('|') !== blocks(innerRaw).join('|')) throw new Error('вложенный контейнер не воспроизводится');
 
   const textEntry = inner.files.find(f => f.name === 'text');
-  const s = fs.readFileSync(MODULE, 'utf8').replace(/^﻿/, '').replace(/\r?\n/g, '\r\n');
+  const source = mag ? require('./patch-mag')(textEntry.data.toString('utf8')) : fs.readFileSync(MODULE, 'utf8');
+  const s = source.replace(/^﻿/, '').replace(/\r?\n/g, '\r\n');
   const newText = Buffer.from('﻿' + s, 'utf8');
   console.log(`модуль: было ${textEntry.data.length} байт, стало ${newText.length}`);
   textEntry.data = newText;
@@ -121,7 +124,7 @@ const findRef = `Ссылка = Справочники.Дополнительн�
 
 async function main() {
   const [cmd, a, b] = process.argv.slice(2);
-  if (cmd === 'build') return build(a, b);
+  if (cmd === 'build' || cmd === 'build-mag') return build(a, b, cmd === 'build-mag');
   if (cmd === 'backup') {
     const data = await mcpExecute(`${findRef}\nРезультат = Новый Структура("ИмяФайла, Base64", Ссылка.ИмяФайла, Base64Строка(Ссылка.ХранилищеОбработки.Получить()));`);
     const raw = typeof data === 'string' ? data.match(/Base64: "([^"]*)"/)[1] : data.Base64;
@@ -152,7 +155,7 @@ ${findRef}
 ВнешниеОбработки.Создать(Имя);
 Результат = Новый Структура("ИмяФайла, Размер, Совпадает", Ссылка.ИмяФайла, ДД.Размер(), Base64Строка(Ссылка.ХранилищеОбработки.Получить()) = Base64Строка(ДД));`));
   }
-  console.log('команды: build | backup | check | deploy');
+  console.log('команды: build | build-mag | backup | check | deploy');
 }
 
 main().catch(e => { console.error('ошибка:', e.message); process.exitCode = 1; });
