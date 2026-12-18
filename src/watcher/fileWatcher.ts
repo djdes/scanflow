@@ -32,6 +32,7 @@ import { convertInvoiceLine } from '../services/lineConversion';
 import { getEngineFlags } from '../services/engineFlags';
 import { rejectionRepo } from '../database/repositories/rejectionRepo';
 import { itemNameKey, extractAttrs, attrsConflict } from '../mapping/nameKey';
+import { purchaseCardAllowed } from '../mapping/purchaseCatalog';
 import { sanitizeItemArithmetic, sanitizeInvoiceVat, sanitizeItemVatPerItem } from '../parser/itemSanitizer';
 import { emit as emitNotification, emitElevatedPricesIfAny } from '../notifications/events';
 import { editMessageText } from '../notifications/telegram/telegramClient';
@@ -277,7 +278,7 @@ export class FileWatcher {
       const confirmed = await mappingRepo.getConfirmed(name, ownerUserId).catch(() => undefined);
       if (confirmed?.onec_guid) {
         const onec = await onecNomenclatureRepo.getByGuid(confirmed.onec_guid, ownerUserId);
-        if (onec) {
+        if (onec && await purchaseCardAllowed(ownerUserId, name, onec)) {
           void mappingRepo.touchUsage(confirmed.id, context.supplierName ?? null).catch(() => {});
           return {
             original_name: name, mapped_name: onec.name, onec_guid: onec.guid, confidence: 1,
@@ -310,7 +311,7 @@ export class FileWatcher {
       pack_unit: existingMapping?.pack_unit ?? null,
     };
     const mapping = await this.mapper.refineWithUsage(name, ordinary, ownerUserId);
-    if (mapping.source === 'onec_usage' || mapping.confirmed_by_user) return mapping;
+    if (mapping.source === 'onec_usage' || mapping.confirmed_by_user || mapping.onec_guid !== llmPicked.guid) return mapping;
     // Teach the fuzzy mapper for future invoices where LLM might be off.
     try {
       if (v2) {

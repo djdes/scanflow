@@ -2,6 +2,7 @@ import { mappingRepo } from '../database/repositories/mappingRepo';
 import { onecNomenclatureRepo } from '../database/repositories/onecNomenclatureRepo';
 import { rejectionRepo } from '../database/repositories/rejectionRepo';
 import { itemNameKey, extractAttrs, attrsConflict } from '../mapping/nameKey';
+import { purchaseCardAllowed } from '../mapping/purchaseCatalog';
 
 /**
  * Проверки пакета v2 (mapping_v2) для позиции 1С, которую выбрал ИИ, — те
@@ -38,7 +39,7 @@ export async function checkLlmPick(
   const confirmed = await mappingRepo.getConfirmed(scannedName, ownerUserId).catch(() => undefined);
   if (confirmed?.onec_guid) {
     const onec = await onecNomenclatureRepo.getByGuid(confirmed.onec_guid, ownerUserId);
-    if (onec) {
+    if (onec && await purchaseCardAllowed(ownerUserId, scannedName, onec)) {
       return {
         kind: 'confirmed',
         same: onec.guid === pick.guid,

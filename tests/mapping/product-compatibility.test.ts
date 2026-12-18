@@ -4,6 +4,7 @@ import { checkLlmPick } from '../../src/services/llmPickGuard';
 import { mappingRepo } from '../../src/database/repositories/mappingRepo';
 import { onecNomenclatureRepo } from '../../src/database/repositories/onecNomenclatureRepo';
 import { supplierMappingRepo } from '../../src/database/repositories/supplierMappingRepo';
+import { getOnecUsage, usageSource } from '../../src/integration/onecUsage';
 
 vi.mock('../../src/database/repositories/mappingRepo', () => ({ mappingRepo: {
   getConfirmed: vi.fn(), getByScannedName: vi.fn(), getByNameKey: vi.fn(),
@@ -13,7 +14,7 @@ vi.mock('../../src/database/repositories/onecNomenclatureRepo', () => ({ onecNom
 vi.mock('../../src/database/repositories/supplierMappingRepo', () => ({ makeSupplierKey: () => 'supplier', supplierMappingRepo: { get: vi.fn(), getByNameKey: vi.fn() } }));
 vi.mock('../../src/database/repositories/rejectionRepo', () => ({ rejectionRepo: { guidsFor: async () => new Set() } }));
 vi.mock('../../src/services/engineFlags', () => ({ getEngineFlags: async () => ({ mapping_v2: true }) }));
-vi.mock('../../src/integration/onecUsage', () => ({ usageSource: () => null }));
+vi.mock('../../src/integration/onecUsage', () => ({ usageSource: vi.fn(), getOnecUsage: vi.fn() }));
 vi.mock('../../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 vi.mock('../../src/database/db', () => ({ getDb: () => { throw new Error('No database access in unit tests'); } }));
 
@@ -29,6 +30,65 @@ beforeEach(() => {
   vi.mocked(mappingRepo.getAll).mockResolvedValue([]);
   vi.mocked(onecNomenclatureRepo.listItems).mockResolvedValue([frozen, loin, chilled] as never);
   vi.mocked(onecNomenclatureRepo.getByGuid).mockImplementation(async guid => [chilled, frozen, loin].find(r => r.guid === guid) as never);
+});
+
+describe('MAG purchase matching', () => {
+  const raw = { guid: 'raw', name: 'Огурцы свежие', unit: 'кг' };
+  const salted = { guid: 'salt', name: 'Огурцы Соленые', unit: 'кг' };
+  const pf = { guid: 'pf', name: 'Огурцы Соленые пф*', unit: 'кг' };
+  const ai = { original_name: 'Огурцы', mapped_name: pf.name, onec_guid: pf.guid, confidence: 1,
+    source: 'learned' as const, mapping_id: 7, pack_size: 12, pack_unit: 'шт' };
+
+  it.each([
+    ['Лимон', 'Сок лимона', 'Лимоны свежие'],
+    ['Грибы шампиньоны', 'Грибы шампиньоны консервированные', 'Грибы шампиньоны'],
+  ])('does not replace %s with a processed product', async (scanned, prepared, fresh) => {
+    vi.mocked(onecNomenclatureRepo.listItems).mockResolvedValue([
+      { guid: 'raw', name: fresh }, { guid: 'processed', name: prepared },
+    ] as never);
+    const mapper = new NomenclatureMapper();
+    const pick = { ...ai, original_name: scanned, mapped_name: prepared, onec_guid: 'processed' };
+    expect(await mapper.refineWithUsage(scanned, pick, 1)).toMatchObject({ onec_guid: 'raw', pack_size: null });
+  });
+
+  it('keeps fresh and salted cucumbers separate despite a popular recipe and an incorrect AI pick', async () => {
+    vi.mocked(onecNomenclatureRepo.listItems).mockResolvedValue([pf, salted, raw, { name: 'Огурцы', guid: 'generic' }] as never);
+    vi.mocked(usageSource).mockReturnValue({ url: 'http://test', token: 'test' });
+    vi.mocked(getOnecUsage).mockResolvedValue({ available: true, checkedAt: null, rows: new Map([
+      ['pf', { specifications: 30, receipts: 8 }], ['salt', { specifications: 12, receipts: 123 }],
+      ['raw', { specifications: 2, receipts: 283 }], ['generic', { specifications: 0, receipts: 14 }],
+    ]) });
+    const mapper = new NomenclatureMapper();
+    expect(await mapper.refineWithUsage('Огурцы', ai, 1)).toMatchObject({ onec_guid: 'raw', pack_size: null, pack_unit: null });
+    expect(getOnecUsage).toHaveBeenCalledWith(1, ['raw', 'generic']);
+    expect((await mapper.map('Огурцы соленые', 1)).onec_guid).toBe('salt');
+    expect((await mapper.refineWithUsage('Огурцы', ai, 3)).onec_guid).toBe('pf');
+  });
+
+  it.each(['пф*', 'П/Ф', 'П.Ф.', 'полуфабрикат'])('ignores a saved %s when selecting automatically, keeping it searchable', async suffix => {
+    const prepared = { guid: 'prepared', name: 'Морковь ' + suffix };
+    const carrot = { guid: 'carrot', name: 'Морковь' };
+    vi.mocked(onecNomenclatureRepo.listItems).mockResolvedValue([prepared, carrot] as never);
+    vi.mocked(onecNomenclatureRepo.getByGuid).mockResolvedValue(prepared as never);
+    vi.mocked(mappingRepo.getByScannedName).mockResolvedValue({ onec_guid: prepared.guid } as never);
+    vi.mocked(supplierMappingRepo.get).mockResolvedValue({ onec_guid: prepared.guid } as never);
+    const mapper = new NomenclatureMapper();
+    expect((await mapper.map('Морковь', 1, { supplierName: 'Supplier' })).onec_guid).toBe('carrot');
+    expect(await mapper.getCandidates(prepared.name, 1)).toContainEqual(expect.objectContaining({ guid: prepared.guid }));
+  });
+
+  it('leaves a folder-only semi-finished item for manual review when no raw item exists', async () => {
+    const group = { guid: 'folder', name: 'Полуфабрикаты', is_folder: 1 };
+    const item = { guid: 'pastry', name: 'Тесто', parent_guid: group.guid };
+    vi.mocked(onecNomenclatureRepo.listItems).mockResolvedValue([group, item] as never);
+    vi.mocked(mappingRepo.getConfirmed).mockResolvedValue({ onec_guid: item.guid } as never);
+    vi.mocked(onecNomenclatureRepo.getByGuid).mockImplementation(async guid => (guid === group.guid ? group : item) as never);
+    const mapper = new NomenclatureMapper();
+    expect((await mapper.map(item.name, 1)).onec_guid).toBeNull();
+    expect(await mapper.refineWithUsage(item.name, { ...ai, onec_guid: item.guid, mapped_name: item.name }, 1))
+      .toMatchObject({ onec_guid: null, source: 'none', pack_size: null });
+    expect((await mapper.map(item.name, 3)).onec_guid).toBe('pastry');
+  });
 });
 
 describe('automatic product compatibility', () => {

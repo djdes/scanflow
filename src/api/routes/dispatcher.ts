@@ -26,6 +26,7 @@ import { mappingRepo } from '../../database/repositories/mappingRepo';
 import { rejectionRepo } from '../../database/repositories/rejectionRepo';
 import { getEngineFlags } from '../../services/engineFlags';
 import { itemNameKey, extractAttrs, attrsConflict } from '../../mapping/nameKey';
+import { purchaseCardAllowed } from '../../mapping/purchaseCatalog';
 import { buildPrompt, buildSupplierPrompt } from '../../ocr/claudeApiAnalyzer';
 import { preprocessInvoiceImage } from '../../ocr/imagePreprocess';
 import { emit as emitNotification, notifySupplierExtractError, emitElevatedPricesIfAny } from '../../notifications/events';
@@ -74,7 +75,7 @@ async function pickWithLlm(
     const confirmed = await mappingRepo.getConfirmed(name, ownerUserId).catch(() => undefined);
     if (confirmed?.onec_guid) {
       const onec = await onecNomenclatureRepo.getByGuid(confirmed.onec_guid, ownerUserId);
-      if (onec) {
+      if (onec && await purchaseCardAllowed(ownerUserId, name, onec)) {
         void mappingRepo.touchUsage(confirmed.id, context.supplierName ?? null).catch(() => {});
         return {
           original_name: name, mapped_name: onec.name, onec_guid: onec.guid, confidence: 1,
@@ -108,7 +109,7 @@ async function pickWithLlm(
   const refined = typeof mapper?.refineWithUsage === 'function'
     ? await mapper.refineWithUsage(name, ordinary, ownerUserId)
     : ordinary;
-  if (refined.source === 'onec_usage' || refined.confirmed_by_user) return refined;
+  if (refined.source === 'onec_usage' || refined.confirmed_by_user || refined.onec_guid !== llmPicked.guid) return refined;
   try {
     if (v2) {
       await mappingRepo.upsertLearned({ scanned_name: name, mapped_name_1c: llmPicked.name, onec_guid: llmPicked.guid, source: 'llm' }, ownerUserId);
