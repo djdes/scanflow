@@ -30,4 +30,11 @@ describe('confirmed row conversion', () => {
     await reconvertStoredItem(row, inv, { onecGuid: 'other' });
     expect(convertInvoiceLine).toHaveBeenCalledWith(expect.objectContaining({ onecGuid: 'other' }));
   });
+  it('keeps a manual value after clearing a card, but recalculates for a new card', async () => {
+    const cleared = { ...row, qty_confirmed: 0, onec_guid: null };
+    expect(await reconvertStoredItem(cleared, inv, { onecGuid: null })).toBe(false);
+    expect(convertInvoiceLine).not.toHaveBeenCalled();
+    await reconvertStoredItem(cleared, inv, { onecGuid: 'new' });
+    expect(convertInvoiceLine).toHaveBeenCalledWith(expect.objectContaining({ onecGuid: 'new' }));
+  });
 });

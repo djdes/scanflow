@@ -17,11 +17,11 @@ export async function reconvertStoredItem(
 ): Promise<boolean> {
   // A checked manual result belongs to this row only. Background remapping
   // must not replace it with an automatic conversion from raw values.
-  if (Number(item.qty_confirmed) === 1 && !opts.force
+  if ((Number(item.qty_confirmed) === 1 || item.conv_source === 'manual') && !opts.force
       && (opts.onecGuid === undefined || opts.onecGuid === item.onec_guid)) return false;
   // conv_source пуст — строку записал не конвейер v2 (например, старый код
   // после отката): её raw_* могут быть уже пересчитанными — тоже не трогаем.
-  if ((item.conv_source == null || item.conv_source === 'legacy_stored' || item.conv_source === 'manual') && !opts.force) return false;
+  if ((item.conv_source == null || item.conv_source === 'legacy_stored') && !opts.force) return false;
   const conv = await convertInvoiceLine({
     ownerUserId: invoice.owner_user_id,
     supplierKey: makeSupplierKey(invoice.supplier_inn, invoice.supplier),
