@@ -9,6 +9,7 @@ import { cleanItemName } from './nameCleaner';
 import { logger } from '../utils/logger';
 import { makeSupplierKey, supplierMappingRepo } from '../database/repositories/supplierMappingRepo';
 import { getOnecUsage, usageSource, type OnecUsage } from '../integration/onecUsage';
+import { isSemiFinished, MAG_OWNER, purchaseCardAllowed, purchaseNameAllowed } from './purchaseCatalog';
 
 export interface MappingResult {
   original_name: string;
@@ -228,6 +229,7 @@ interface LearnedToken {
  * индекс живёт в памяти между запросами.
  */
 interface CatalogIndex {
+  manualOnly: Set<string>;
   onecFuse: Fuse<OnecNomenclatureRow> | null;
   learnedTokens: LearnedToken[] | null;
   onecTokenIndex: OnecTokenDoc[] | null;
@@ -239,6 +241,7 @@ interface CatalogIndex {
 
 function emptyIndex(): CatalogIndex {
   return {
+    manualOnly: new Set(),
     onecFuse: null, learnedTokens: null, onecTokenIndex: null,
     onecIdf: null, onecDf: null, onecExactIndex: null,
   };
@@ -271,8 +274,17 @@ export class NomenclatureMapper {
 
   private async refreshIndex(ownerUserId: number): Promise<void> {
     const ix = this.indexFor(ownerUserId);
-    const items = await onecNomenclatureRepo.listItems({ ownerUserId, excludeFolders: true });
-    ix.onecFuse = new Fuse(items, ONEC_FUSE_OPTIONS);
+    const catalog = await onecNomenclatureRepo.listItems({ ownerUserId, excludeFolders: ownerUserId !== MAG_OWNER });
+    const allItems = catalog.filter(it => !it.is_folder);
+    ix.onecFuse = new Fuse(allItems, ONEC_FUSE_OPTIONS);
+    // Не меняем индексы catalog_idx из промпта и выдачу ручного поиска.
+    // В MAG есть и заготовки без пометки в названии, и ПФ вне основной папки.
+    if (ownerUserId === MAG_OWNER) {
+      const folders = new Set(catalog.filter(it => it.is_folder && isSemiFinished(it.name)).map(it => it.guid));
+      ix.manualOnly = new Set(allItems.filter(it => isSemiFinished(it.name) || isSemiFinished(it.full_name)
+        || (it.parent_guid && folders.has(it.parent_guid))).map(it => it.guid));
+    }
+    const items = allItems.filter(it => !ix.manualOnly.has(it.guid));
 
     // Build the stemmed-token index + IDF weights over the same catalog.
     const docs = items.map(it => ({
@@ -293,6 +305,9 @@ export class NomenclatureMapper {
       for (const tk of d.tokens) {
         const w = idf(tk);
         idfSum += w;
+        // У «Лимоны свежие» отличительное слово — «лимоны», даже если
+        // в каталоге много соков и слово «свежие» встречается реже.
+        if (ownerUserId === MAG_OWNER && tk === 'свеж' && d.tokens.size > 1) continue;
         if (w > topIdf) { topIdf = w; topToken = tk; }
       }
       return { item: d.item, tokens: d.tokens, idfSum, topToken };
@@ -385,7 +400,7 @@ export class NomenclatureMapper {
         const v2 = (await getEngineFlags()).mapping_v2;
         const rejected = v2 ? await rejectionRepo.guidsFor(ownerUserId, itemNameKey(scannedName)) : new Set<string>();
         const conflict = onec && v2 ? attrsConflict(extractAttrs(scannedName), extractAttrs(onec.name)) : null;
-        if (onec && !conflict && !rejected.has(onec.guid)) {
+        if (onec && !conflict && !rejected.has(onec.guid) && await purchaseCardAllowed(ownerUserId, scannedName, onec)) {
           const global = await mappingRepo.getByScannedName(scannedName, ownerUserId);
           return {
             original_name: scannedName,
@@ -410,6 +425,15 @@ export class NomenclatureMapper {
 
   /** Общая проверка для обычного подбора и выбора ИИ, включая очередь. */
   async refineWithUsage(scannedName: string, ordinary: MappingResult, ownerUserId: number): Promise<MappingResult> {
+    // Даже при выключенной статистике 1С проверяем результат ИИ. Смена
+    // карточки не должна переносить подсказку фасовки от отвергнутой позиции.
+    if (ownerUserId === MAG_OWNER && ordinary.onec_guid) {
+      await this.ensureIndex(ownerUserId);
+      if (this.indexFor(ownerUserId).manualOnly.has(ordinary.onec_guid)
+          || !purchaseNameAllowed(ownerUserId, scannedName, ordinary.mapped_name)) {
+        ordinary = await this.mapBase(scannedName, ownerUserId);
+      }
+    }
     const notes: Record<MappingResult['source'], string> = {
       supplier: 'По сохранённому правилу поставщика.', learned: 'По сохранённому сопоставлению.',
       onec_exact: 'По совпадению названия с каталогом 1С.', onec_token: 'По словам и характеристикам товара.',
@@ -423,7 +447,7 @@ export class NomenclatureMapper {
       const row = await onecNomenclatureRepo.getByGuid(confirmed.onec_guid, ownerUserId);
       const same = ordinary.onec_guid === row?.guid;
       const rulePack = confirmed.pack_size && confirmed.pack_size > 0 && confirmed.pack_unit;
-      if (row) return {
+      if (row && await purchaseCardAllowed(ownerUserId, scannedName, row)) return {
         ...base, mapped_name: row.name, onec_guid: row.guid, confidence: 1, source: 'learned', mapping_id: confirmed.id,
         pack_size: rulePack ? confirmed.pack_size : same ? ordinary.pack_size : null,
         pack_unit: rulePack ? confirmed.pack_unit : same ? ordinary.pack_unit : null,
@@ -477,6 +501,7 @@ export class NomenclatureMapper {
     const out: Array<{ item: OnecNomenclatureRow; score: number }> = [];
     for (const doc of ix.onecTokenIndex) {
       if (!doc.tokens.has(identity) || rejected.has(doc.item.guid)) continue;
+      if (!purchaseNameAllowed(ownerUserId, name, doc.item.name)) continue;
       if (speciesConflict(speciesOf(tokens), speciesOf(doc.tokens)) || attrsConflict(attrs, extractAttrs(doc.item.name))) continue;
       if ((tokens.has('замор') && doc.tokens.has('охлажд')) || (tokens.has('охлажд') && doc.tokens.has('замор'))) continue;
       const head = [...stemmedTokenSet(doc.item.name)].find(t => !SPECIES.has(t) && !['замор', 'охлажд'].includes(t));
@@ -510,6 +535,8 @@ export class NomenclatureMapper {
     // Кандидат из каталога годится, если его не отклоняли для этого товара и
     // объём/размер/жирность/артикул не противоречат названию из накладной.
     const candidateOk = (guid: string | null | undefined, catalogName: string): boolean => {
+      if (guid && ix.manualOnly.has(guid)) return false;
+      if (!purchaseNameAllowed(ownerUserId, scannedName, catalogName)) return false;
       if (!v2) return true;
       if (guid && rejected.has(guid)) return false;
       return !attrsConflict(scanAttrs as ItemAttrs, extractAttrs(catalogName));
@@ -526,7 +553,8 @@ export class NomenclatureMapper {
     if (learned) {
       if (learned.onec_guid) {
         const onec = await onecNomenclatureRepo.getByGuid(learned.onec_guid, ownerUserId);
-        if (onec && (learned.confirmed_at || candidateOk(onec.guid, onec.name))) {
+        if (onec && (learned.confirmed_at || candidateOk(onec.guid, onec.name))
+            && await purchaseCardAllowed(ownerUserId, scannedName, onec)) {
           if (v2) void mappingRepo.touchUsage(learned.id, context?.supplierName ?? null).catch(() => {});
           return {
             original_name: scannedName,
@@ -547,7 +575,7 @@ export class NomenclatureMapper {
           mapping_id: learned.id,
         });
         // intentional fallthrough — do not return here
-      } else {
+      } else if (purchaseNameAllowed(ownerUserId, scannedName, learned.mapped_name_1c)) {
         // Legacy mapping without onec_guid
         return {
           original_name: scannedName,
@@ -590,7 +618,8 @@ export class NomenclatureMapper {
       }
       if (best && best.row.onec_guid) {
         const onecRaw = await onecNomenclatureRepo.getByGuid(best.row.onec_guid, ownerUserId);
-        const onec = onecRaw && candidateOk(onecRaw.guid, onecRaw.name) ? onecRaw : undefined;
+        const onec = onecRaw && candidateOk(onecRaw.guid, onecRaw.name)
+          && await purchaseCardAllowed(ownerUserId, scannedName, onecRaw) ? onecRaw : undefined;
         if (onec) {
           logger.info('Mapping via learned-name token fuzzy', {
             scannedName,
@@ -705,7 +734,7 @@ export class NomenclatureMapper {
     // 2. Fuzzy search against onec_nomenclature (use cleaned name)
     const allResults = fuse.search(searchTerm, { limit: v2 ? 8 : 1 });
     // v2: берём первого кандидата, прошедшего «не это» и атрибуты (до v2 — только первого).
-    const results = v2 ? allResults.filter(r => candidateOk(r.item.guid, r.item.name)) : allResults;
+    const results = allResults.filter(r => candidateOk(r.item.guid, r.item.name));
     if (results.length > 0 && results[0].score !== undefined) {
       const best = results[0];
       const confidence = 1 - (best.score as number);

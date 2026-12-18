@@ -182,7 +182,11 @@ export async function llmRemapInvoice(invoice: Invoice, opts: LlmRemapOptions): 
         confidence: 1, source: 'learned', mapping_id: null, pack_size: hit.pack_size, pack_unit: hit.unit_override,
         mapping_reason: confirmedByHuman ? 'По сопоставлению, подтверждённому человеком.' : 'По выбору ИИ из каталога 1С.',
       }, mappingOwnerId);
-      hit = { ...hit, guid: checked.onec_guid!, name: checked.mapped_name, pack_size: checked.pack_size, unit_override: checked.pack_unit };
+      if (!checked.onec_guid) {
+        guarded++;
+        continue;
+      }
+      hit = { ...hit, guid: checked.onec_guid, name: checked.mapped_name, pack_size: checked.pack_size, unit_override: checked.pack_unit };
       mappingReason = checked.mapping_reason ?? null;
       mappingConfidence = checked.confidence;
     }
