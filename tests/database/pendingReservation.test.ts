@@ -45,13 +45,28 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('getPendingWithItem
     expect(again.rows.map(r => r.id)).toContain(id);
   });
 
-  it('approveForOneC clears the reservation so a re-approved invoice is immediately pullable', async () => {
+  it('does not release an active reservation on repeated approval or late cancellation', async () => {
     const id = await mkApproved();
     await invoiceRepo.getPendingWithItems({}); // reserve it
     expect((await invoiceRepo.getPendingWithItems({})).rows.map(r => r.id)).not.toContain(id);
 
-    await invoiceRepo.approveForOneC(id); // clears onec_pulled_at
-    expect((await invoiceRepo.getPendingWithItems({})).rows.map(r => r.id)).toContain(id);
+    await invoiceRepo.approveForOneC(id);
+    expect(await invoiceRepo.unapproveForOneC(id)).toBe(false);
+    expect((await invoiceRepo.getPendingWithItems({})).rows.map(r => r.id)).not.toContain(id);
+  });
+
+  it('hands each invoice to just one concurrent poller', async () => {
+    const ids = await Promise.all([mkApproved(), mkApproved(), mkApproved()]);
+    const pulls = await Promise.all(Array.from({ length: 8 }, () => invoiceRepo.getPendingWithItems()));
+    expect(pulls.flatMap(p => p.rows.map(r => r.id)).sort()).toEqual(ids.sort());
+  });
+
+  it('allows cancellation and reapproval before pickup only', async () => {
+    const id = await mkApproved();
+    expect(await invoiceRepo.unapproveForOneC(id)).toBe(true);
+    expect((await invoiceRepo.getPendingWithItems()).rows).toHaveLength(0);
+    await invoiceRepo.approveForOneC(id);
+    expect((await invoiceRepo.getPendingWithItems()).rows.map(r => r.id)).toEqual([id]);
   });
 
   it('scopes selection, count, and reservation to one invoice owner', async () => {

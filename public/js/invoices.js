@@ -927,7 +927,7 @@ const Invoices = {
     // Пока 1С не забрала (свежую накладную она не берёт ещё 5 минут после распознавания —
     // окно второй страницы), отправку — в том числе автопилота — можно отозвать прямо здесь.
     if (inv.approved_for_1c && !inv.onec_pulled_at) return `<span class="inv-pill inv-pill--blue"><i aria-hidden="true"></i>В очереди</span><button type="button" class="inv-pill-undo" onclick="Invoices.unapproveForOneC(${inv.id}, event)" title="Отозвать отправку, пока 1С не забрала накладную">отозвать</button>`;
-    if (inv.approved_for_1c) return this._pill('blue', 'В очереди', 'ждёт загрузки');
+    if (inv.approved_for_1c) return this._pill('blue', 'Передана в 1С', 'ждёт подтверждения');
     if (inv.review_reason === 'duplicate') return this._dupPill('Дубликат?', null);
     if (inv.review_reason) {
       const full = App.esc(this._reviewText(inv));

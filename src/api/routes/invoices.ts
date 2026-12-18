@@ -436,6 +436,7 @@ router.get('/', async (req: Request, res: Response) => {
 // Default limit 100, hard max 500 (enforced in repo). 1C polls this; without
 // paging a backlog of thousands would blow up memory + response size.
 router.get('/pending', async (req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store');
   const limitRaw = parseInt(req.query.limit as string, 10);
   const offsetRaw = parseInt(req.query.offset as string, 10);
   const limit = Number.isFinite(limitRaw) ? limitRaw : undefined;
@@ -444,6 +445,7 @@ router.get('/pending', async (req: Request, res: Response) => {
     limit,
     offset,
     ownerUserId: ownerScopeFor(req),
+    supportsSfidRetry: req.get('X-ScanFlow-Idempotency') === 'sfid-v1',
   });
   // Enrich each invoice's supplier fields from the verified suppliers table —
   // this is what 1С actually receives and uses to find/create контрагент.
@@ -853,6 +855,9 @@ router.post('/:id/send', async (req: Request, res: Response) => {
     return;
   }
 
+  if (invoice.approved_for_1c) {
+    return res.json({ data: { id, approved_for_1c: true }, message: 'Накладная уже в очереди 1С.' });
+  }
   const onecAutomation = await automationRepo.get();
   const completeness = await storedInvoiceCompleteness(id);
   if (completeness.message) {
@@ -945,9 +950,16 @@ router.post('/:id/confirm', async (req: Request, res: Response) => {
     return;
   }
 
-  await invoiceRepo.markSent(id);
-  const db = getDb();
-  await db.prepare('UPDATE invoices SET approved_for_1c = 0 WHERE id = ?').run(id);
+  const confirmed = await getDb().prepare(
+    `UPDATE invoices SET status = 'sent_to_1c', sent_at = NOW(), approved_for_1c = 0,
+     onec_status = 'posted', onec_error = NULL, onec_updated_at = NOW()
+     WHERE id = ? AND status <> 'sent_to_1c'`
+  ).run(id);
+  if (!confirmed.changes) {
+    const current = await invoiceRepo.getById(id);
+    if (!current) return res.status(404).json({ error: 'Накладная не найдена' });
+    return res.json({ data: { id, status: current.status, already_sent: true, sent_at: current.sent_at } });
+  }
 
   const invConfirmed = await invoiceRepo.getById(id);
   if (invConfirmed) {
@@ -980,9 +992,11 @@ router.post('/:id/reset', async (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  await db.prepare(
-    "UPDATE invoices SET status = 'processed', sent_at = NULL, approved_for_1c = 0, approved_at = NULL WHERE id = ?"
+  const reset = await db.prepare(
+    `UPDATE invoices SET status = 'processed', sent_at = NULL, approved_for_1c = 0,
+     approved_at = NULL, onec_pulled_at = NULL WHERE id = ? AND status = 'sent_to_1c'`
   ).run(id);
+  if (!reset.changes) return res.status(409).json({ error: 'Сброс доступен только после подтверждения из 1С.' });
   void logIntegrationEvent({
     integration: '1c', event_type: 'reset', invoice_id: id,
     summary: `Статус накладной №${invoice.invoice_number ?? id} сброшен (можно отправить в 1С заново)`,
@@ -1096,7 +1110,9 @@ router.post('/:id/unapprove', async (req: Request, res: Response) => {
     return;
   }
 
-  await invoiceRepo.unapproveForOneC(id);
+  if (!await invoiceRepo.unapproveForOneC(id)) {
+    return res.status(409).json({ error: 'Накладная уже передана в 1С или снята с очереди. Обновите список.' });
+  }
   void logIntegrationEvent({
     integration: '1c', event_type: 'unapproved', invoice_id: id,
     summary: `Отозвана отправка накладной №${invoice.invoice_number ?? id} в 1С`,

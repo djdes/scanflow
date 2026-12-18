@@ -13,6 +13,7 @@ import { attachNewItems, indexPendingRequests, type NewItemPayload } from '../..
 import { newItemRequestRepo } from './newItemRequestRepo';
 import { logger } from '../../utils/logger';
 import { incompleteInvoiceSql } from '../../ocr/invoiceCompleteness';
+import { MAG_OWNER } from '../../mapping/purchaseCatalog';
 
 // Multi-page hold: a freshly-recognized invoice is withheld from /pending for
 // this many minutes so a SECOND photographed page still has time to auto-merge
@@ -610,19 +611,17 @@ export const invoiceRepo = {
   },
 
   async getPendingWithItems(
-    opts: { limit?: number; offset?: number; ownerUserId?: number } = {}
+    opts: { limit?: number; offset?: number; ownerUserId?: number; supportsSfidRetry?: boolean } = {}
   ): Promise<{ rows: Array<Invoice & { items: InvoiceItem[] }>; total: number }> {
     const db = getDb();
     const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
     const offset = Math.max(0, opts.offset ?? 0);
 
-    // Reservation window: once an invoice is handed to a 1C load run, hide it
-    // from /pending for RESERVE_MINUTES. Without this, a SECOND run (manual click
-    // while the scheduled job runs, or overlapping регламентные задания) pulls the
-    // SAME invoice before the first run's confirm marks it sent — and creates a
-    // DUPLICATE ПриходнаяНакладная. If confirm never arrives (failure), the
-    // invoice reappears after the window for an automatic retry.
+    // Потеря confirm не доказывает, что в 1С нет прихода. Повтор MAG отдаём
+    // только обработке, сериализующей запись по ID, включая ручные запуски.
+    // Остальные базы по-прежнему используют свой протокол повтора.
     const RESERVE_MINUTES = 3;
+    const retryGuard = opts.supportsSfidRetry ? '' : `AND (owner_user_id IS NULL OR owner_user_id <> ${MAG_OWNER})`;
     // Freshness hold (multi-page window): withhold just-recognized invoices for
     // MULTIPAGE_HOLD_MINUTES so a second page can still auto-merge before 1C
     // pulls page 1. Uses recognized_at (when OCR finished), falling back to
@@ -637,7 +636,8 @@ export const invoiceRepo = {
       `approved_for_1c = 1
        AND status IN ('processed', 'parsing', 'ocr_processing')
        AND NOT ${incompleteInvoiceSql()}
-       AND (onec_pulled_at IS NULL OR onec_pulled_at < (NOW() - INTERVAL ${RESERVE_MINUTES} MINUTE))
+       AND sent_at IS NULL
+       AND (onec_pulled_at IS NULL OR (onec_pulled_at < (NOW() - INTERVAL ${RESERVE_MINUTES} MINUTE) ${retryGuard}))
        ${holdClause}
        ${ownerClause}`;
 
@@ -648,28 +648,32 @@ export const invoiceRepo = {
 
     // limit/offset are sanitized integers above; inline them (mysql2 rejects
     // LIMIT/OFFSET as prepared-statement placeholders on some MySQL builds).
-    const invoices = await db.prepare(
-      `SELECT * FROM invoices
+    const candidates = await db.prepare(
+      `SELECT id FROM invoices
        WHERE ${pendingWhere}
-       ORDER BY created_at ASC
+       ORDER BY created_at, id
        LIMIT ${limit} OFFSET ${offset}`
-    ).all<Invoice>(...ownerParams);
+    ).all<{ id: number }>(...ownerParams);
+    if (!candidates.length) return { rows: [], total };
 
-    if (invoices.length === 0) return { rows: [], total };
-
-    const ids = invoices.map(i => i.id);
-    const placeholders = ids.map(() => '?').join(',');
-
-    // Reserve the just-pulled invoices so the next poll (concurrent or immediate)
-    // skips them. Stamped here, at hand-off time — not at confirm time.
-    await db.prepare(
-      `UPDATE invoices SET onec_pulled_at = NOW()
-       WHERE id IN (${placeholders})${opts.ownerUserId != null ? ' AND owner_user_id = ?' : ''}`
-    ).run(...ids, ...ownerParams);
-
-    const items = await db.prepare(
-      `SELECT * FROM invoice_items WHERE invoice_id IN (${placeholders}) ORDER BY id`
-    ).all<InvoiceItem>(...ids);
+    // Не блокируем весь скан очереди. Повторно проверяем условия под
+    // блокировкой конкретных строк, включая отзыв, confirm и чужую выдачу.
+    const { invoices, items } = await db.transaction(async tx => {
+      const locked = await tx.prepare(
+        `SELECT * FROM invoices WHERE id IN (${candidates.map(() => '?').join(',')})
+         AND ${pendingWhere} ORDER BY created_at, id FOR UPDATE`
+      ).all<Invoice>(...candidates.map(i => i.id), ...ownerParams);
+      if (!locked.length) return { invoices: [], items: [] };
+      const ids = locked.map(i => i.id);
+      const placeholders = ids.map(() => '?').join(',');
+      await tx.prepare(
+        `UPDATE invoices SET onec_pulled_at = NOW() WHERE id IN (${placeholders})`
+      ).run(...ids);
+      const lines = await tx.prepare(
+        `SELECT * FROM invoice_items WHERE invoice_id IN (${placeholders}) ORDER BY id`
+      ).all<InvoiceItem>(...ids);
+      return { invoices: locked, items: lines };
+    });
 
     const itemsByInvoice = new Map<number, InvoiceItem[]>();
     for (const item of items) {
@@ -697,22 +701,25 @@ export const invoiceRepo = {
         ...inv,
         items: attachNewItems(itemsByInvoice.get(inv.id) ?? [], inv.owner_user_id, newItemIndex),
       })),
-      total,
+      total: Math.max(invoices.length, total - candidates.length + invoices.length),
     };
   },
 
   async approveForOneC(id: number): Promise<void> {
-    // Clear any stale reservation so a (re-)approved invoice is immediately
-    // pullable by the next /pending poll instead of waiting out an old window.
+    // Повторное нажатие или согласование не снимает бронь активной загрузки.
     await getDb()
-      .prepare("UPDATE invoices SET approved_for_1c = 1, approved_at = NOW(), onec_pulled_at = NULL, onec_status = 'queued', onec_error = NULL, onec_updated_at = NOW() WHERE id = ?")
+      .prepare(`UPDATE invoices SET approved_for_1c = 1, approved_at = NOW(), onec_status = 'queued',
+                onec_error = NULL, onec_updated_at = NOW()
+                WHERE id = ? AND approved_for_1c = 0 AND sent_at IS NULL AND status <> 'sent_to_1c'`)
       .run(id);
   },
 
-  async unapproveForOneC(id: number): Promise<void> {
-    await getDb()
-      .prepare('UPDATE invoices SET approved_for_1c = 0, approved_at = NULL WHERE id = ?')
+  async unapproveForOneC(id: number): Promise<boolean> {
+    const result = await getDb()
+      .prepare(`UPDATE invoices SET approved_for_1c = 0, approved_at = NULL
+                WHERE id = ? AND approved_for_1c = 1 AND onec_pulled_at IS NULL AND sent_at IS NULL`)
       .run(id);
+    return result.changes === 1;
   },
 
   /** Distinct supplier spellings with a representative ИНН and invoice count
