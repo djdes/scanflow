@@ -24,6 +24,13 @@ const eggs = {
 describe('convertInvoiceLine — «всё в кг»', () => {
   beforeEach(() => { vi.clearAllMocks(); flags.all_kg = true; company.allKg = true; });
 
+  it('тара MAG считается в штуках независимо от веса и вместимости', async () => {
+    const r = await convertInvoiceLine({ ...eggs, name: 'Бутылка ПЭТ 0,3л (17гр) 250шт/упак',
+      raw: { quantity: 3, unit: 'упак', price: 2500, total: 7500 } });
+    expect(r).toMatchObject({ quantity: 750, unit: 'шт', total: 7500, price: 10 });
+    expect(r.conversion).toMatchObject({ raw_quantity: 3, raw_unit: 'упак', conv_source: 'name_count', qty_flag: null });
+  });
+
   it('позиция 1С в штуках → строка всё равно в кг; медиана цены за штуку не сравнивается', async () => {
     const r = await convertInvoiceLine(eggs);
     expect(r).toMatchObject({ quantity: 59.4, unit: 'кг', total: 7560 });

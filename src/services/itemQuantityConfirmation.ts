@@ -7,6 +7,7 @@ import { makeSupplierKey } from '../database/repositories/supplierMappingRepo';
 import { itemNameKey } from '../mapping/nameKey';
 import { canonUnit } from '../mapping/unitConverter';
 import { companyAllKg } from './companyUnits';
+import { isMagSupply } from '../mapping/magSupplies';
 
 export class QuantityConfirmationError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -56,6 +57,9 @@ export async function confirmItemQuantity(invoiceId: number, itemId: number, own
       unit = body.unit.trim();
     }
     if (rememberWeight) {
+      if (isMagSupply(owner, item.original_name)) {
+        throw new QuantityConfirmationError(400, 'Для расходных материалов укажите количество в единицах карточки 1С.');
+      }
       const catalog = !allKg && item.onec_guid
         ? await db.prepare('SELECT unit FROM onec_nomenclature_cards WHERE owner_user_id = ? AND guid = ?')
           .get<{ unit: string | null }>(owner, item.onec_guid)

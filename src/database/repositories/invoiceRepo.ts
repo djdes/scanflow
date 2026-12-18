@@ -14,6 +14,7 @@ import { newItemRequestRepo } from './newItemRequestRepo';
 import { logger } from '../../utils/logger';
 import { incompleteInvoiceSql } from '../../ocr/invoiceCompleteness';
 import { MAG_OWNER } from '../../mapping/purchaseCatalog';
+import { magPurchaseIssues, magPurchaseReview } from '../../services/magPurchaseReview';
 
 // Multi-page hold: a freshly-recognized invoice is withheld from /pending for
 // this many minutes so a SECOND photographed page still has time to auto-merge
@@ -644,25 +645,39 @@ export const invoiceRepo = {
     const totalRow = await db.prepare(
       `SELECT COUNT(*) as c FROM invoices WHERE ${pendingWhere}`
     ).get<{ c: number }>(...ownerParams);
-    const total = totalRow?.c ?? 0;
+    let total = Number(totalRow?.c ?? 0);
+    if (!total) return { rows: [], total };
+
+    // В очереди могут быть старые строки. Отбираем их до LIMIT, чтобы
+    // спорная накладная не блокировала выдачу следующей при limit=1.
+    const held: number[] = [];
+    if (opts.ownerUserId == null || opts.ownerUserId === MAG_OWNER) {
+      const mag = await db.prepare(`SELECT id FROM invoices WHERE owner_user_id = ? AND ${pendingWhere}`)
+        .all<{ id: number }>(MAG_OWNER, ...ownerParams);
+      const issues = await magPurchaseIssues(mag.map(row => row.id), db);
+      held.push(...issues.keys());
+      total = Math.max(0, total - held.length);
+    }
 
     // limit/offset are sanitized integers above; inline them (mysql2 rejects
     // LIMIT/OFFSET as prepared-statement placeholders on some MySQL builds).
     const candidates = await db.prepare(
       `SELECT id FROM invoices
-       WHERE ${pendingWhere}
+       WHERE ${pendingWhere} ${held.length ? 'AND id NOT IN (' + held.map(() => '?').join(',') + ')' : ''}
        ORDER BY created_at, id
        LIMIT ${limit} OFFSET ${offset}`
-    ).all<{ id: number }>(...ownerParams);
+    ).all<{ id: number }>(...ownerParams, ...held);
     if (!candidates.length) return { rows: [], total };
 
     // Не блокируем весь скан очереди. Повторно проверяем условия под
     // блокировкой конкретных строк, включая отзыв, confirm и чужую выдачу.
     const { invoices, items } = await db.transaction(async tx => {
-      const locked = await tx.prepare(
+      const selected = await tx.prepare(
         `SELECT * FROM invoices WHERE id IN (${candidates.map(() => '?').join(',')})
          AND ${pendingWhere} ORDER BY created_at, id FOR UPDATE`
       ).all<Invoice>(...candidates.map(i => i.id), ...ownerParams);
+      const issues = await magPurchaseIssues(selected.filter(i => i.owner_user_id === MAG_OWNER).map(i => i.id), tx);
+      const locked = selected.filter(i => !issues.has(i.id));
       if (!locked.length) return { invoices: [], items: [] };
       const ids = locked.map(i => i.id);
       const placeholders = ids.map(() => '?').join(',');
@@ -706,6 +721,8 @@ export const invoiceRepo = {
   },
 
   async approveForOneC(id: number): Promise<void> {
+    const problem = await magPurchaseReview(id);
+    if (problem) throw new Error(problem);
     // Повторное нажатие или согласование не снимает бронь активной загрузки.
     await getDb()
       .prepare(`UPDATE invoices SET approved_for_1c = 1, approved_at = NOW(), onec_status = 'queued',

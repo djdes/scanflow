@@ -60,6 +60,8 @@ import { isValidInn } from '../../utils/inn';
 import { reconvertStoredItem } from '../../services/itemReconvert';
 import { getEngineFlags } from '../../services/engineFlags';
 import { companyAllKg } from '../../services/companyUnits';
+import { isMagSupply } from '../../mapping/magSupplies';
+import { magPurchaseReview } from '../../services/magPurchaseReview';
 import { itemUnitRuleRepo } from '../../database/repositories/itemUnitRuleRepo';
 import { itemNameKey } from '../../mapping/nameKey';
 import { rejectionRepo } from '../../database/repositories/rejectionRepo';
@@ -606,7 +608,10 @@ router.get('/:id', async (req: Request, res: Response) => {
   const knownSupplier = !!makeSupplierKey(raw.supplier_inn, raw.supplier);
   enriched.items = enriched.items.map(it => {
     const onecUnit = it.onec_guid ? unitsByGuid.get(it.onec_guid) ?? null : null;
-    const targetUnit = allKg ? 'кг' : onecUnit;
+    const supply = isMagSupply(raw.owner_user_id, it.original_name);
+    const targetUnit = supply
+      ? (canonUnit(onecUnit)?.cls === 'count' ? onecUnit : null)
+      : (allKg ? 'кг' : onecUnit);
     return { ...it, onec_unit: onecUnit, target_unit: targetUnit, qty_review_token: quantityReviewToken(it),
       can_remember_weight: knownSupplier && canRememberItemWeight(it, targetUnit) };
   });
@@ -858,6 +863,8 @@ router.post('/:id/send', async (req: Request, res: Response) => {
   if (invoice.approved_for_1c) {
     return res.json({ data: { id, approved_for_1c: true }, message: 'Накладная уже в очереди 1С.' });
   }
+  const purchaseIssue = await magPurchaseReview(id);
+  if (purchaseIssue) return res.status(409).json({ error: purchaseIssue, code: 'purchase_review' });
   const onecAutomation = await automationRepo.get();
   const completeness = await storedInvoiceCompleteness(id);
   if (completeness.message) {
@@ -1893,6 +1900,10 @@ router.put('/:invoiceId/items/:itemId/map', async (req: Request, res: Response) 
     if (onec_guid) await invoiceRepo.setItemConfidence(itemId, 1);
   }
 
+  if (!onec_guid && isMagSupply(mappingOwnerId, item.original_name)) {
+    const fresh = await invoiceRepo.getItemById(itemId);
+    if (fresh) await reconvertStoredItem(fresh, invoice, { onecGuid: null });
+  }
   if (unitsV2 && onec_guid) {
     // Упаковку, подтверждённую человеком («1 шт = 50 кг»), запоминаем как
     // правило для этого товара у этого поставщика — а не как глобальную
@@ -2058,7 +2069,7 @@ router.post('/:invoiceId/items/:itemId/unit-rule', async (req: Request, res: Res
   const onecUnit = ctx.item.onec_guid
     ? (await onecNomenclatureRepo.getByGuid(ctx.item.onec_guid, ctx.invoice.owner_user_id))?.unit ?? null
     : null;
-  const target = (await companyAllKg(ctx.invoice.owner_user_id))
+  const target = (!isMagSupply(ctx.invoice.owner_user_id, ctx.item.original_name) && await companyAllKg(ctx.invoice.owner_user_id))
     ? canonUnit('кг')
     : canonUnit(typeof body.target_unit === 'string' ? body.target_unit : onecUnit);
   if (!target) return res.status(400).json({ error: 'Не известна единица 1С для строки — сначала сопоставьте позицию' });

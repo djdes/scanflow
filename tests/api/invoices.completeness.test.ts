@@ -44,6 +44,30 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('invoice page compl
   });
   afterAll(closeTestDb);
 
+  it('MAG blocks stale kg conversions, missing cards and automatic semi-finished items before queueing', async () => {
+    const id = await createInvoice([1]);
+    const db = getDb();
+    await db.prepare(`UPDATE invoice_items SET original_name = 'Бутылка ПЭТ 0,3л 250шт/упак',
+      raw_unit = 'упак', raw_quantity = 3, unit = 'кг', conv_source = 'name' WHERE invoice_id = ?`).run(id);
+    const send = () => request(app).post(`/api/invoices/${id}/send`).set('X-API-Key', 'complete1');
+    expect((await send()).body.code).toBe('purchase_review');
+    await db.prepare(`INSERT INTO onec_nomenclature_cards (owner_user_id, guid, name, unit)
+      VALUES (1, 'test-guid', 'Бутылка ПЭТ 0,3л', 'шт')`).run();
+    await expect(invoiceRepo.approveForOneC(id)).rejects.toThrow('количество');
+    await db.prepare("UPDATE invoice_items SET unit = 'шт', quantity = 3 WHERE invoice_id = ?").run(id);
+    await expect(invoiceRepo.approveForOneC(id)).rejects.toThrow('количество');
+    await db.prepare("UPDATE invoice_items SET quantity = 750 WHERE invoice_id = ?").run(id);
+    await invoiceRepo.approveForOneC(id);
+    expect((await invoiceRepo.getById(id))!.approved_for_1c).toBe(1);
+    await invoiceRepo.unapproveForOneC(id);
+    await db.prepare("UPDATE invoice_items SET original_name = 'Укроп' WHERE invoice_id = ?").run(id);
+    await db.prepare("UPDATE onec_nomenclature_cards SET name = 'Укроп пф' WHERE owner_user_id = 1").run();
+    expect((await send()).body.code).toBe('purchase_review');
+    await db.prepare("UPDATE invoice_items SET mapping_reason = 'Выбрано вручную.' WHERE invoice_id = ?").run(id);
+    await invoiceRepo.approveForOneC(id);
+    expect((await invoiceRepo.getById(id))!.approved_for_1c).toBe(1);
+  });
+
   it('shows missing first page and holds both manual approval and autopilot despite checked totals', async () => {
     const id = await createInvoice(range(21, 30));
     await getDb().prepare('UPDATE invoices SET items_total_mismatch = 1, attr_checked_total = 1 WHERE id = ?').run(id);
@@ -78,6 +102,16 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('invoice page compl
     expect(pending.body.total).toBe(1);
     expect(pending.body.data.map((i: { id: number }) => i.id)).toEqual([whole]);
     expect((await invoiceRepo.getById(missing))!.onec_pulled_at).toBeNull();
+  });
+
+  it('does not reserve a previously approved supply in kg or let it block the next receipt', async () => {
+    const stale = await createInvoice([1], { approved: 1 });
+    const ok = await createInvoice([1], { approved: 1 });
+    await getDb().prepare("UPDATE invoice_items SET original_name = 'Банка Плошка 1230Г', unit = 'кг' WHERE invoice_id = ?").run(stale);
+    const result = await invoiceRepo.getPendingWithItems({ limit: 1, ownerUserId: 1 });
+    expect(result.total).toBe(1);
+    expect(result.rows.map(row => row.id)).toEqual([ok]);
+    expect((await invoiceRepo.getById(stale))!.onec_pulled_at).toBeNull();
   });
 
   it('only retries MAG with a handler that reuses the receipt, even if a confirmation is lost', async () => {
