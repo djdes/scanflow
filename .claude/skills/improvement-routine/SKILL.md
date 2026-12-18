@@ -17,6 +17,9 @@ for d in */; do (cd "$d" && git fetch --all --prune -q && echo "$d $(git rev-lis
 node scanflow/.claude/skills/improvement-routine/ledger.mjs --days 30
 ```
 
+Затем в scanflow на ветке дня — `bash .claude/skills/improvement-routine/merge-routine-prs.sh`: все открытые PR этой
+рутины вливаются в неё, и владелец сливает один PR вместо стопки конфликтующих (см. п. 5, 12.12).
+
 `ledger.mjs` — журнал: открытые PR (ждут решения владельца) и закрытые/слитые за
 период, без Dependabot. **Не предлагай то, что уже есть в журнале** — ни открытым,
 ни слитым, ни закрытым (закрытый = владелец отказался).
@@ -47,24 +50,31 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 |---|---|
 | ProjectsFlow | JSON-LD главной с ценами и FAQ (#28), Dependabot (#26), soft-404 → настоящий 404 у SPA (#92) |
 | OrdersFlow | og:image в PNG (#6, закрыт), цена тарифа в пререндере и JSON-LD (#11), PNG-иконки (apple-touch, favicon.ico, манифест 192/512) + `logo`/`@id` у Organization и publisher статей (#16) |
-| TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17, ждёт решения) |
+| TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17), FAQPage главной с ценой из того же `priceAnswer` (#26, ждёт решения) |
 | scanflow | Dependabot (#15), gitleaks (#8), npm audit (#6, #9) — ждут решения |
 | yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
-| scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12; у HASSR и OrdersFlow было) |
+| scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12, слиты; у HASSR и OrdersFlow было) |
+| ProjectsFlow, TasksFlow | RSS блога `/blog/rss.xml` + `rel=alternate` в `<head>` (ProjectsFlow #138, TasksFlow #24 — 05.12, ждут решения) |
+| ProjectsFlow | `/favicon.ico` (был 404), логотип `Organization`/`publisher` — PNG 512 вместо SVG/og.png, `BreadcrumbList` у статей (06.12, #140) |
+| TasksFlow | `/favicon.ico` (был 404) (06.12, #25) |
+| OrdersFlow | шрифты с нашего домена вместо Google Fonts, заголовки Manrope вместо Space Grotesk без кириллицы (#35, 10.12) |
+| yesbeatru | `Content-Signal` и `Clean-param` в robots.txt + `robots.txt` в списке выкладки, тест `tests/seo/robots.php` (#892 → main, #893 → prod, 12.12, ждут решения) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
 ### Ждут слияния (не повторять)
 
-Смотри `ledger.mjs` (открытые PR). На 04.12: Clean-param в scanflow, ProjectsFlow, TasksFlow.
+Смотри `ledger.mjs` (открытые PR). На 12.12: ProjectsFlow #138 #140 #153 #154, TasksFlow #24 #25 #26, OrdersFlow #35 #36, yesbeatru #892 #893.
 
 ### Идеи, ещё не сделанные (бери сверху, вычёркивай)
 
-- **yesbeatru**: в `robots.txt` нет строки `Sitemap:` (карта — `/sitemap.xml`). Не делать вслепую: `robots.txt`
-  нет в `.github/prod-deploy-files.txt`, что лежит на проде — неизвестно (из облака yesbeat.ru не открывается),
-  а один `robots.txt` отдаётся на нескольких доменах. Там же `yandex.php` пишет дату YML как `H:m` (месяц вместо
+- **yesbeatru**: в `robots.txt` нет строки `Sitemap:` (карта — `/sitemap.xml`). 12.12 сверено: боевой `robots.txt`
+  совпадает с `main`, в список выкладки добавлен (#892/#893). Но `sitemap.php` строит карту по `HTTP_HOST`, а
+  `robots.txt` общий для всех доменов мультисайта — статичная строка `Sitemap: https://yesbeat.ru/…` отправит роботов
+  чужого домена в карту yesbeat. Нужен `robots.php` по домену + правило nginx в FastPanel (выкладка его не переносит) —
+  вопрос владельцу, не PR. Там же `yandex.php` пишет дату YML как `H:m` (месяц вместо
   минут) — тоже не в списке выкатки. Сначала сверка прода (`prod-drift-check`), потом PR в `main` + `prod`.
 
 - ~~**scanflow**: JSON-LD главной и статей~~ — уже есть (`SoftwareApplication`, `FAQPage`, `BlogPosting`). Цена «0 ₽, открытая бета»
@@ -74,7 +84,8 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 - **yesbeatru**: ~~`Product` + `Offer`~~ (уже есть с 10.09); осталось `ItemList` в каталоге и `MusicRecording` (BPM, длительность) в карточке трека (цена, BPM, длительность) —
   витрина в Google/Яндексе; `ItemList` в каталоге. Выкладка — двумя PR (main + prod).
 - ~~**TasksFlow**: прайс-якорь «за сотрудника в месяц»~~ — владелец закрыл дважды (#21, #22), не предлагать. (`HowTo` не делать: Google убрал этот расширенный сниппет в 2023.)
-- Пробелы из `seo-parity.sh` на 04.12: IndexNow у scanflow и ProjectsFlow (образец — TasksFlow `server/indexnow.ts` + шаг в `deploy.yml`), RSS блога у ProjectsFlow и TasksFlow.
+- Пробелы из `seo-parity.sh` на 05.12: IndexNow у ProjectsFlow (образец — TasksFlow `server/indexnow.ts` + шаг в `deploy.yml`; у scanflow уже есть), hreflang/BreadcrumbList у ProjectsFlow. ~~RSS у ProjectsFlow и TasksFlow~~ — сделано 05.12.
+  ⚠ «—» в матрице — повод проверить, а не готовая находка: 05.12 og-png у ProjectsFlow был ложным «—» (`new URL('/og.png', SITE)` не ловился шаблоном; шаблон расширен).
 - **HASSR-Online**: аудит Core Web Vitals лендинга (LCP-картинка с `fetchpriority=high`, `font-display`). Сделано частично:
   JS кабинета с главной убран (#370). Осталось: HTML главной ~580 КБ (RSC-данные дублируют разметку), 6 CSS по ~440 КБ.
 - ~~**yesbeatru**: `ItemList` с адресами `/products/…` в каталоге~~ — не делать: `robots.txt` закрывает `/products/`
@@ -90,6 +101,22 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 - Старые PR этой рутины — только перечислить в письме «ждут решения».
 - Не мержить свой PR: решение владельца. Деплой — только через `main`.
 - Секреты, `.env`, прод-данные — никогда в коммит и в письмо.
+
+## 3а. Перед PR: пересечения с теми, что ждут решения
+
+Рутина PR не сливает, и они копятся (08.12 только от неё ждали решения 8: scanflow #71, #72; ProjectsFlow #138, #140,
+#153; TasksFlow #19, #24, #25). Новый PR в те же файлы даст конфликт у того, кто сольётся вторым.
+
+```bash
+node scanflow/.claude/skills/improvement-routine/pr-overlap.mjs                      # все репозитории
+node scanflow/.claude/skills/improvement-routine/pr-overlap.mjs ProjectsFlow <мои файлы>  # перед открытием PR
+```
+
+Пересечение есть — назвать его в «Рисках» PR и в письме (номер PR и файлы). В репозитории, где от рутины ждут решения
+три PR и больше, новый не открывать, пока владелец не разберёт очередь: взять другой репозиторий.
+
+Сделано 08.12: ProjectsFlow #154 — своя обложка превью (`/og/<slug>.png`) у каждой статьи журнала; пересекается с #140
+и #138 в `BaseLayout.astro`. Обложки статей уже есть у TasksFlow и OrdersFlow; у scanflow и HASSR-Online — проверить.
 
 ## 4. Письмо владельцу (PushNotification = пуш + почта)
 
@@ -143,6 +170,24 @@ sitemap scanflow и OrdersFlow.
 RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходникам всех репозиториев, сеть не нужна. Пустая клетка
 там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
 не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
+Очередь идей в машинном виде — `ideas.yml` рядом (репозиторий, приём, приоритет визуал/SEO/финансы, статус `todo|pr #N|merged|rejected`, образец): рутина берёт верхнюю `todo`, письмо показывает очередь, а владелец может переставить строки прямо в GitHub — вместо прозы в «Идеи, ещё не сделанные», где вычёркивание вручную расходится с `ledger.mjs` (предложено 05.12).
+Иконки из SVG без ручной работы — `node svg-icons.mjs <знак.svg> <папка>` (рядом): Chromium рисует 16/32/48/512,
+`convert` собирает ICO (у ImageMagick в облаке нет SVG-делегата). Строка `favicon.ico` в `seo-parity.sh` ищет файл,
+а не текст: так 06.12 найдены 404 на `/favicon.ico` у ProjectsFlow и TasksFlow. Логотип в JSON-LD — только квадратный
+растр ≥112 px: `grep -rn "logo" --include=*.astro --include=*.ts | grep -E "svg|og\.png"` = находка.
+«Видимое ↔ разметка» для вопросов: `head-audit.sh` теперь ругается, когда на странице есть блок «Вопросы и ответы»,
+а `FAQPage` в JSON-LD нет (так найден TasksFlow #26: FAQ на главной был, разметки — только у статей блога).
+Шире — правило «одна функция на текст»: ответ, который виден человеку и уходит в разметку или `/llms.txt`,
+собирается одной функцией, иначе цена в сниппете разъедется с ценой на странице.
+Шрифты без кириллицы — `bash font-audit.sh` (рядом): по каждой ссылке Google Fonts в исходниках спрашивает у Google CSS
+и ищет подмножество `/* cyrillic */`. Шрифт без кириллицы в заголовках = в одной строке два шрифта (буквы — запасной,
+цифры и латиница — сам шрифт); так найден OrdersFlow #35 (Space Grotesk). На 10.12 остались: yesbeatru `Kanit` и
+`Droid Sans` (`404.html`), scanflow `Outfit` (`tools/hero-video`, не сайт) — мелочь, но первая страница yesbeatru 404 —
+кандидат. Чинить — самохостингом (`@fontsource-variable`, образец — OrdersFlow `public/fonts.css` + `scripts/smoke-fonts.mts`).
+Одна ветка вместо стопки PR рутины — `bash merge-routine-prs.sh` (рядом) в начале захода: вливает все открытые
+PR «Рутина «тренды → предложения»» в ветку дня и объединяет конфликтующие строки SKILL.md. Каждый заход дописывает
+одни и те же места (таблица, п. 5), и к 12.12 висело пять PR (#71–#76), которые после слияния любого одного
+становились красными. Письмо говорит «слить один #N, остальные закрыть — вошли в него» (предложено 12.12).
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
