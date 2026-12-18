@@ -33,6 +33,18 @@ beforeEach(() => {
 });
 
 describe('MAG purchase matching', () => {
+  it('resolves a unique pack size even when an old rule points to a different size', async () => {
+    const wrong = { guid: 'small', name: 'Фасовка 25/40', unit: 'шт' };
+    const right = { guid: 'large', name: 'Фасовка 32/40', unit: 'шт' };
+    const cards = [wrong, right, { guid: 'kg', name: 'Фасовка 32/40', unit: 'кг' }];
+    vi.mocked(onecNomenclatureRepo.listItems).mockResolvedValue(cards as never);
+    vi.mocked(onecNomenclatureRepo.getByGuid).mockImplementation(async guid => cards.find(r => r.guid === guid) as never);
+    vi.mocked(mappingRepo.getConfirmed).mockResolvedValue({ onec_guid: wrong.guid } as never);
+    vi.mocked(supplierMappingRepo.get).mockResolvedValue({ onec_guid: wrong.guid } as never);
+    const result = await new NomenclatureMapper().map('Фасовка 32*40 1400гр 10пач/упак (1,4кг)', 1);
+    expect(result.onec_guid).toBe(right.guid);
+  });
+
   const raw = { guid: 'raw', name: 'Огурцы свежие', unit: 'кг' };
   const salted = { guid: 'salt', name: 'Огурцы Соленые', unit: 'кг' };
   const pf = { guid: 'pf', name: 'Огурцы Соленые пф*', unit: 'кг' };

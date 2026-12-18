@@ -10,6 +10,7 @@ import { logger } from '../utils/logger';
 import { makeSupplierKey, supplierMappingRepo } from '../database/repositories/supplierMappingRepo';
 import { getOnecUsage, usageSource, type OnecUsage } from '../integration/onecUsage';
 import { isSemiFinished, MAG_OWNER, purchaseCardAllowed, purchaseNameAllowed } from './purchaseCatalog';
+import { supplyDimensions } from './magSupplies';
 
 export interface MappingResult {
   original_name: string;
@@ -230,6 +231,7 @@ interface LearnedToken {
  */
 interface CatalogIndex {
   manualOnly: Set<string>;
+  units: Map<string, string | null>;
   onecFuse: Fuse<OnecNomenclatureRow> | null;
   learnedTokens: LearnedToken[] | null;
   onecTokenIndex: OnecTokenDoc[] | null;
@@ -242,6 +244,7 @@ interface CatalogIndex {
 function emptyIndex(): CatalogIndex {
   return {
     manualOnly: new Set(),
+    units: new Map(),
     onecFuse: null, learnedTokens: null, onecTokenIndex: null,
     onecIdf: null, onecDf: null, onecExactIndex: null,
   };
@@ -280,6 +283,7 @@ export class NomenclatureMapper {
     // Не меняем индексы catalog_idx из промпта и выдачу ручного поиска.
     // В MAG есть и заготовки без пометки в названии, и ПФ вне основной папки.
     if (ownerUserId === MAG_OWNER) {
+      ix.units = new Map(allItems.map(it => [it.guid, it.unit]));
       const folders = new Set(catalog.filter(it => it.is_folder && isSemiFinished(it.name)).map(it => it.guid));
       ix.manualOnly = new Set(allItems.filter(it => isSemiFinished(it.name) || isSemiFinished(it.full_name)
         || (it.parent_guid && folders.has(it.parent_guid))).map(it => it.guid));
@@ -430,7 +434,7 @@ export class NomenclatureMapper {
     if (ownerUserId === MAG_OWNER && ordinary.onec_guid) {
       await this.ensureIndex(ownerUserId);
       if (this.indexFor(ownerUserId).manualOnly.has(ordinary.onec_guid)
-          || !purchaseNameAllowed(ownerUserId, scannedName, ordinary.mapped_name)) {
+          || !purchaseNameAllowed(ownerUserId, scannedName, ordinary.mapped_name, this.indexFor(ownerUserId).units.get(ordinary.onec_guid))) {
         ordinary = await this.mapBase(scannedName, ownerUserId);
       }
     }
@@ -501,7 +505,7 @@ export class NomenclatureMapper {
     const out: Array<{ item: OnecNomenclatureRow; score: number }> = [];
     for (const doc of ix.onecTokenIndex) {
       if (!doc.tokens.has(identity) || rejected.has(doc.item.guid)) continue;
-      if (!purchaseNameAllowed(ownerUserId, name, doc.item.name)) continue;
+      if (!purchaseNameAllowed(ownerUserId, name, doc.item.name, doc.item.unit)) continue;
       if (speciesConflict(speciesOf(tokens), speciesOf(doc.tokens)) || attrsConflict(attrs, extractAttrs(doc.item.name))) continue;
       if ((tokens.has('замор') && doc.tokens.has('охлажд')) || (tokens.has('охлажд') && doc.tokens.has('замор'))) continue;
       const head = [...stemmedTokenSet(doc.item.name)].find(t => !SPECIES.has(t) && !['замор', 'охлажд'].includes(t));
@@ -536,7 +540,7 @@ export class NomenclatureMapper {
     // объём/размер/жирность/артикул не противоречат названию из накладной.
     const candidateOk = (guid: string | null | undefined, catalogName: string): boolean => {
       if (guid && ix.manualOnly.has(guid)) return false;
-      if (!purchaseNameAllowed(ownerUserId, scannedName, catalogName)) return false;
+      if (!purchaseNameAllowed(ownerUserId, scannedName, catalogName, guid ? ix.units.get(guid) : null)) return false;
       if (!v2) return true;
       if (guid && rejected.has(guid)) return false;
       return !attrsConflict(scanAttrs as ItemAttrs, extractAttrs(catalogName));
@@ -647,6 +651,17 @@ export class NomenclatureMapper {
 
     const fuse = await this.ensureIndex(ownerUserId);
     const searchTerm = cleanName || scannedName;
+
+    // У фасовочных пакетов MAG размер в 1С записан через «/», на счёте через «*».
+    if (ownerUserId === MAG_OWNER && /^\s*фасовка\s/iu.test(scannedName) && supplyDimensions(scannedName)) {
+      const matches = ix.onecTokenIndex?.filter(({ item }) =>
+        /^фасовка\s/iu.test(item.name) && candidateOk(item.guid, item.name));
+      if (matches?.length === 1) {
+        const { item } = matches[0];
+        return { original_name: scannedName, mapped_name: item.name, onec_guid: item.guid,
+          confidence: 1, source: 'onec_exact', mapping_id: null, pack_size: null, pack_unit: null };
+      }
+    }
 
     // 1.9. Exact normalized-name match against the catalog. A verbatim catalog
     // name (e.g. "Лист винограда (ведро)") must always map, deterministically,

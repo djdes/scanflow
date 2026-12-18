@@ -8,6 +8,7 @@ import type { ItemConversionColumns } from '../database/repositories/invoiceRepo
 import { getReferencePrice } from '../pricing/priceStats';
 import { getEngineFlags } from './engineFlags';
 import { companyAllKg } from './companyUnits';
+import { convertMagSupply, isMagSupply } from '../mapping/magSupplies';
 import { logger } from '../utils/logger';
 
 /**
@@ -21,7 +22,8 @@ import { logger } from '../utils/logger';
  * значения «как в накладной» всё равно сохраняются — к ним можно вернуться.
  *
  * «Всё в кг» (флаг all_kg И настройка компании users.units_all_kg, companyAllKg) →
- * единица строки всегда «кг», а не единица позиции 1С: вес из названия, литры = кг,
+ * для продуктов единица строки «кг». Расходники MAG считаем по карточке даже без v2.
+ * Для продуктов используем вес из названия, литры = кг,
  * яйца по категории. Медиана цены позиции сравнивается, только если позиция 1С тоже
  * ведётся в кг. Компания без этой настройки считает в единицах своей 1С.
  */
@@ -63,7 +65,8 @@ export async function convertInvoiceLine(a: LineConversionArgs): Promise<LineCon
     : undefined;
   const onecUnit = onec?.unit ?? null;
 
-  if (!flags.units_v2) {
+  const supply = isMagSupply(a.ownerUserId, a.name);
+  if (!flags.units_v2 && !supply) {
     const hintedSize = a.llmPackHint ?? a.mapping?.pack_size ?? null;
     const hintedUnit = a.llmPackHint ? 'шт' : (a.mapping?.pack_unit ?? null);
     const r = resolveAndApplyPackTransform(
@@ -87,17 +90,17 @@ export async function convertInvoiceLine(a: LineConversionArgs): Promise<LineCon
 
   const nameKey = itemNameKey(a.name);
   const rawUnitCanon = canonUnit(raw.unit)?.unit ?? null;
-  const allKg = await companyAllKg(a.ownerUserId);
+  const allKg = !supply && await companyAllKg(a.ownerUserId);
   const targetUnit = allKg ? 'кг' : onecUnit;
   const rule = a.ownerUserId != null
     ? await itemUnitRuleRepo.find(a.ownerUserId, a.supplierKey, nameKey, rawUnitCanon).catch(() => null)
     : null;
   // История цен позиции — в единице 1С: с другой единицей строки сравнивать нельзя.
   const sameUnitAsOnec = !!onecUnit && canonUnit(onecUnit)?.unit === canonUnit(targetUnit)?.unit;
-  const median = flags.price_guard && sameUnitAsOnec ? await getReferencePrice(a.onecGuid, a.ownerUserId, onecUnit) : null;
+  const median = !supply && flags.price_guard && sameUnitAsOnec ? await getReferencePrice(a.onecGuid, a.ownerUserId, onecUnit) : null;
   const legacyPack = a.mapping?.pack_size && a.mapping.pack_unit ? { size: a.mapping.pack_size, unit: a.mapping.pack_unit } : null;
 
-  const r = convertLine({
+  const r = supply ? convertMagSupply(raw, a.name, onecUnit, rule) : convertLine({
     raw, name: a.name, onecUnit: targetUnit, onecName: onec?.name ?? null, forcedTarget: allKg,
     rule: rule ? { factor: rule.factor, targetUnit: rule.target_unit, source: rule.source } : null,
     legacyPack, llmPackHint: a.llmPackHint ?? null, medianPrice: median,
