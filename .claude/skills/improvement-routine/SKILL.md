@@ -52,6 +52,7 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
+| scanflow | Speculation Rules (prefetch по наведению) + плавный переход между страницами `@view-transition` (14.12) |
 | scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12; у HASSR и OrdersFlow было) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
@@ -143,6 +144,10 @@ sitemap scanflow и OrdersFlow.
 RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходникам всех репозиториев, сеть не нужна. Пустая клетка
 там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
 не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
+Браузерные правила (Speculation Rules, View Transitions) проверять в настоящем Chromium, а не по наличию тега:
+`node preload-probe.cjs <url>` (рядом) через CDP Preload печатает, разобраны ли правила, сколько ссылок-кандидатов
+и что скачалось при наведении. 14.12 так поймано: шаблон `/*\?*` в `not` делал 0 кандидатов при «ruleset ok».
+Следующие сайты для того же приёма: TasksFlow (SSR-лендинг, блог, отрасли), OrdersFlow (блог), ProjectsFlow (лендинг Astro).
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
