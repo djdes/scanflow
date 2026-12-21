@@ -229,7 +229,7 @@ const Operations = {
       </div>
       <article class="card operations-panel operations-panel--wide bank-import-card">
         <div><span class="operations-eyebrow">Банковская выписка</span><h3>Полная сверка фактических операций</h3><p>CSV из любого банка: дата, сумма/дебет/кредит, ИНН и назначение платежа.</p></div>
-        <form onsubmit="Operations.importBankStatement(event)"><input id="operations-bank-file" type="file" accept=".csv,.txt" required><button class="btn btn-primary btn-sm" type="submit">Импортировать и сверить</button></form>
+        <form onsubmit="Operations.importBankStatement(event)"><label class="file-pick"><input id="operations-bank-file" class="file-pick__input" type="file" accept=".csv,.txt" required><span class="btn btn-outline btn-sm" aria-hidden="true">Выбрать файл</span><span class="file-pick__name">Файл не выбран</span></label><button class="btn btn-primary btn-sm" type="submit">Импортировать и сверить</button></form>
       </article>
       <article class="card operations-panel operations-panel--wide">
         <div class="operations-panel__head"><div><span class="operations-eyebrow">Платёжный календарь</span><h3>Потребность в деньгах</h3></div><small>${calendar.available_cash == null ? 'Задайте доступный остаток в правилах' : `Доступно ${this.money(calendar.available_cash)}`} · На паузе: ${calendar.held.invoices} на ${this.money(calendar.held.amount)} ₽</small></div>
@@ -239,14 +239,14 @@ const Operations = {
       </article>
       <article class="card operations-panel operations-panel--wide">
         <div class="operations-panel__head"><div><span class="operations-eyebrow">Сверка платежей</span><h3>Накладные, Сбер и банковские операции</h3></div><small>Автосопоставление объясняется суммой, ИНН, номером и датой</small></div>
-        <div class="table-wrap"><table class="operations-table"><thead><tr><th>Накладная</th><th>Поставщик</th><th>Срок и приоритет</th><th>Сумма</th><th>Платёж</th><th>Пауза</th></tr></thead><tbody>
+        <div class="table-wrap"><table class="operations-table operations-table--stack"><thead><tr><th>Накладная</th><th>Поставщик</th><th>Срок и приоритет</th><th>Сумма</th><th>Платёж</th><th>Пауза</th></tr></thead><tbody>
           ${rows.map(row => `<tr>
             <td><a href="#/invoices/${row.invoice_id}"><strong>№${App.esc(row.invoice_number || row.invoice_id)}</strong></a><small>${App.esc(this.day(row.invoice_date))}</small></td>
-            <td>${App.esc(row.supplier || '—')}</td>
-            <td><input class="calendar-date" id="ops-due-${row.invoice_id}" type="date" value="${App.esc(row.due_date || '')}"><select id="ops-priority-${row.invoice_id}">${['low','normal','high','critical'].map(value => `<option value="${value}"${row.payment_priority === value ? ' selected' : ''}>${({ low: 'низкий', normal: 'обычный', high: 'высокий', critical: 'критичный' })[value]}</option>`).join('')}</select></td>
-            <td>${this.money(row.total_sum)}</td>
-            <td><span class="reconcile-badge reconcile-badge--${row.reconciliation.tone}">${App.esc(row.reconciliation.label)}</span>${row.statement_match_score ? `<small>Совпадение ${row.statement_match_score}%: ${App.esc(row.statement_purpose || '')}</small>` : ''}</td>
-            <td><input class="calendar-hold" id="ops-hold-${row.invoice_id}" value="${App.esc(row.payment_hold_reason || '')}" placeholder="Причина паузы"><button class="btn btn-outline btn-sm" onclick="Operations.savePaymentPlan(${row.invoice_id})">Сохранить</button></td>
+            <td data-label="Поставщик">${App.esc(row.supplier || '—')}</td>
+            <td data-label="Срок и приоритет"><input class="calendar-date" id="ops-due-${row.invoice_id}" type="date" value="${App.esc(row.due_date || '')}"><select id="ops-priority-${row.invoice_id}">${['low','normal','high','critical'].map(value => `<option value="${value}"${row.payment_priority === value ? ' selected' : ''}>${({ low: 'низкий', normal: 'обычный', high: 'высокий', critical: 'критичный' })[value]}</option>`).join('')}</select></td>
+            <td data-label="Сумма">${this.money(row.total_sum)}</td>
+            <td data-label="Платёж"><span class="reconcile-badge reconcile-badge--${row.reconciliation.tone}">${App.esc(row.reconciliation.label)}</span>${row.statement_match_score ? `<small>Совпадение ${row.statement_match_score}%: ${App.esc(row.statement_purpose || '')}</small>` : ''}</td>
+            <td data-label="Пауза"><input class="calendar-hold" id="ops-hold-${row.invoice_id}" value="${App.esc(row.payment_hold_reason || '')}" placeholder="Причина паузы"><button class="btn btn-outline btn-sm" onclick="Operations.savePaymentPlan(${row.invoice_id})">Сохранить</button></td>
           </tr>`).join('')}
         </tbody></table></div>
       </article>`;

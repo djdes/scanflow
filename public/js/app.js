@@ -652,3 +652,14 @@ const App = {
 };
 
 document.addEventListener('DOMContentLoaded', () => App.init());
+
+// Выбор файла с русской подписью (.file-pick): родной <input type="file"> в браузере
+// с английской локалью пишет «Choose File / No file chosen», а системную подпись не перевести.
+document.addEventListener('change', (e) => {
+  const input = e.target;
+  if (!(input instanceof HTMLInputElement) || !input.classList.contains('file-pick__input')) return;
+  const name = input.closest('.file-pick')?.querySelector('.file-pick__name');
+  if (name) name.textContent = input.files && input.files.length
+    ? Array.from(input.files).map(f => f.name).join(', ')
+    : 'Файл не выбран';
+});

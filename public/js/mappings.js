@@ -81,7 +81,7 @@ const Mappings = {
         <summary><h3 style="display:inline">Вернуть правила из резервной копии</h3></summary>
         <div class="field-hint" style="margin:10px 0 12px">Возвращаются только недостающие правила, чья позиция есть в текущем каталоге 1С. Существующие правила не меняются; обрывки названий, спорные вес/объём и отклонённые («не это») пропускаются. Вернувшиеся правила — неподтверждённые (метка «восстановлено»).</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <input type="file" id="mappings-restore-file" accept=".json,application/json">
+          <label class="file-pick"><input type="file" id="mappings-restore-file" class="file-pick__input" accept=".json,application/json"><span class="btn btn-outline btn-sm" aria-hidden="true">Выбрать файл</span><span class="file-pick__name">Файл не выбран</span></label>
           <button class="btn btn-soft btn-sm" id="mappings-restore-check" disabled>Проверить</button>
           <button class="btn btn-outline btn-sm" id="mappings-restore-apply" disabled>Вернуть</button>
         </div>

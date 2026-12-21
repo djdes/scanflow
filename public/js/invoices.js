@@ -1968,7 +1968,7 @@ const Invoices = {
   _FIELD_LABELS: {
     invoice_type: 'Тип документа',
     invoice_number: 'Номер накладной',
-    invoice_date: 'Дата (YYYY-MM-DD)',
+    invoice_date: 'Дата',
     supplier: 'Поставщик (название)',
     supplier_inn: 'ИНН поставщика',
     supplier_kpp: 'КПП поставщика',
@@ -2038,7 +2038,8 @@ const Invoices = {
       const value = invoice[name] == null ? '' : String(invoice[name]);
       const star = isRequired ? '<span style="color:#dc2626"> *</span>' : '';
       const inputBg = isMissing ? 'background:#fef2f2;border-color:#dc2626' : '';
-      const wide = name === 'supplier' || name === 'supplier_address';
+      // Р/с и К/с — 20 цифр: в половине окна на телефоне видно только 13 («4070281000000»).
+      const wide = name === 'supplier' || name === 'supplier_address' || name === 'supplier_account' || name === 'supplier_corr_account';
       const inputType = name === 'invoice_date' ? 'date' :
                         (name === 'total_sum' || name === 'vat_sum') ? 'number' : 'text';
       const step = inputType === 'number' ? 'step="0.01"' : '';
@@ -2064,7 +2065,7 @@ const Invoices = {
       <div class="card" style="max-width:700px;width:100%;max-height:90vh;overflow:auto">
         <h3 style="margin-bottom:16px">${App.esc(title)}</h3>
         ${reasonBlock}
-        <form id="invoice-edit-form" style="display:grid;grid-template-columns:repeat(2,1fr);gap:14px">
+        <form id="invoice-edit-form" class="invoice-edit-form">
           ${fieldsHtml}
           <div style="grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
             <button type="button" class="btn btn-ghost" id="invoice-edit-cancel">Отмена</button>
