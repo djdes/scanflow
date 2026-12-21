@@ -87,7 +87,7 @@ const Sber = {
             Чтобы заменить: СберБизнес → <b>Sber API</b> → ваш сервис → «Сертификаты шифрования» → <b>«Сгенерировать сертификат»</b>, задайте пароль, скачайте файл .p12 и загрузите его сюда.
             Старый сертификат продолжит действовать до своего срока, так что менять можно заранее.</p>
           <form id="sber-tls-form" style="display:grid;gap:8px;max-width:480px;margin-top:12px">
-            <label>Файл сертификата (.p12)<input type="file" name="pfx" accept=".p12,.pfx,application/x-pkcs12" required></label>
+            <div class="file-pick-field"><span>Файл сертификата (.p12)</span><label class="file-pick"><input type="file" name="pfx" class="file-pick__input" accept=".p12,.pfx,application/x-pkcs12" required><span class="btn btn-outline btn-sm" aria-hidden="true">Выбрать файл</span><span class="file-pick__name">Файл не выбран</span></label></div>
             <label>Пароль от сертификата<input type="password" name="password" autocomplete="new-password" required></label>
             <div><button class="btn btn-soft btn-sm" type="submit">Проверить и заменить</button></div>
           </form>
