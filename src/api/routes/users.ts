@@ -5,6 +5,7 @@ import { listCompanyHealth } from '../../services/companyHealth';
 import { requireAdmin } from '../middleware/auth';
 import { hashPassword, generateApiKey, generatePassword } from '../../auth/password';
 import { logger } from '../../utils/logger';
+import { impersonationProof } from '../../security/antiClone/tokens';
 
 const router = Router();
 
@@ -307,6 +308,8 @@ router.post('/:id/impersonate', requireAdmin, async (req: Request, res: Response
       role: target.role === 'admin' || target.is_superadmin ? 'admin' : 'user',
       isSuperadmin: Boolean(target.is_superadmin),
       apiKey,
+      // Lets the anti-clone guard skip the admin's session in this account.
+      impersonationProof: impersonationProof(req.user!.id, target.id),
     },
   });
 });

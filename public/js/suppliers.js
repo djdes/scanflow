@@ -114,7 +114,7 @@ const Suppliers = {
       await new Promise(r => setTimeout(r, POLL_MS));
       let data;
       try {
-        const res = await fetch(App.baseUrl + `/suppliers/extract-status/${jobId}`, { headers: { 'X-API-Key': App.apiKey } });
+        const res = await fetch(App.baseUrl + `/suppliers/extract-status/${jobId}`, { headers: { 'X-API-Key': App.apiKey, ...window.UiGuard?.headers() } });
         data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || App.httpErrorText(res.status));
       } catch (err) {

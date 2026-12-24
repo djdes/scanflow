@@ -64,13 +64,18 @@ const App = {
     }
     this._progressStart();
     try {
-      let res;
-      try { res = await fetch(this.baseUrl + path, { ...options, headers }); } catch { throw this.networkError(); }
+      const send = async () => {
+        try { return await fetch(this.baseUrl + path, { ...options, headers: { ...headers, ...window.UiGuard?.headers() } }); }
+        catch { throw this.networkError(); }
+      };
+      let res = await send();
       if (res.status === 401) {
         // 401 = ключ устарел/удалён. Уходим на лендинг, там единая форма входа.
         this.logout('Вход устарел. Войдите ещё раз.');
         throw new Error('Unauthorized');
       }
+      // Сервер просит код из письма (защита от копирования) — после ввода повторяем запрос.
+      if (await window.UiGuard?.passCheck(res, { apiKey: this.apiKey, onLogout: () => this.logout() })) res = await send();
       return res;
     } finally {
       this._progressStop();
@@ -381,6 +386,7 @@ const App = {
     localStorage.removeItem('adminRole');
     sessionStorage.removeItem('adminRole');
     localStorage.removeItem('superadminSession');
+    localStorage.removeItem('impersonationProof');
     // adminUsername оставляем — пригодится для prefill в форме входа.
     const params = new URLSearchParams({ login: '1' });
     if (reason) params.set('reason', reason);
@@ -405,6 +411,7 @@ const App = {
       }
       this.apiKey = target.apiKey;
       localStorage.setItem('apiKey', target.apiKey);
+      localStorage.setItem('impersonationProof', target.impersonationProof || '');
       localStorage.setItem('adminUsername', target.username || '');
       localStorage.setItem('adminRole', target.role || 'user');
       window.location.hash = '#/invoices';
@@ -420,6 +427,7 @@ const App = {
       if (!raw) return;
       const saved = JSON.parse(raw);
       localStorage.removeItem('superadminSession');
+      localStorage.removeItem('impersonationProof');
       if (saved && saved.apiKey) {
         this.apiKey = saved.apiKey;
         localStorage.setItem('apiKey', saved.apiKey);
@@ -525,6 +533,7 @@ const App = {
       if (appEl) appEl.style.display = 'block';
       if (typeof Upload !== 'undefined') Upload.init();
       if (typeof RecognitionQueue !== 'undefined') RecognitionQueue.refresh();
+      window.UiGuard?.armTrap(this.apiKey);
       this.route();
       // Onboarding gate: для новых аккаунтов без накладных и без подключённого
       // Сбера перевести на #/onboarding. У существующих пользователей с

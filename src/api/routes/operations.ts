@@ -20,6 +20,7 @@ import { lookupPartyByInn, DadataNotConfiguredError } from '../../sber/dadata';
 import { approvalDelegateRepo } from '../../database/repositories/approvalDelegateRepo';
 import { userRepo } from '../../database/repositories/userRepo';
 import { bankStatusKind } from '../../sber/payments';
+import { internalCallHeaders } from '../../utils/internalCall';
 
 const router = Router();
 const statementUpload = multer({ ...MULTIPART_UTF8, storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -157,7 +158,10 @@ async function executeApprovedAction(req: Request, approval: ApprovalRequestRow)
   const apiKey = req.headers['x-api-key'];
   const response = await fetch(`http://127.0.0.1:${config.apiPort}/api/invoices/${approval.invoice_id}/send-sber`, {
     method: 'POST',
-    headers: { 'X-API-Key': String(apiKey || ''), 'Content-Type': 'application/json', 'X-Approval-Execution': String(approval.id) },
+    headers: {
+      'X-API-Key': String(apiKey || ''), 'Content-Type': 'application/json',
+      'X-Approval-Execution': String(approval.id), ...internalCallHeaders(),
+    },
     body: JSON.stringify({}),
   });
   if (!response.ok) {

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../../utils/logger';
 import { userRepo } from '../../database/repositories/userRepo';
+import { antiCloneGuard } from '../../security/antiClone/guard';
 
 // Paths that legitimately need ?key=... because a browser <img>/<iframe>/<a> tag
 // cannot set custom headers. Keep the whitelist tight.
@@ -64,6 +65,8 @@ export async function apiKeyAuth(req: Request, res: Response, next: NextFunction
       tariff_limit: user.tariff_limit,
       tariff_expires_at: user.tariff_expires_at,
     };
+    // Ordinary browser sessions only; integrations and internal calls pass untouched.
+    if (await antiCloneGuard(req, res)) return;
     next();
     return;
   }
