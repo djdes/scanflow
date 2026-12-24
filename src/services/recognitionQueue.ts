@@ -13,6 +13,7 @@ import { acquireRecognitionActivity } from './recognitionActivity';
 import { hasActiveDispatcherTask } from '../dispatcher/createTask';
 import type { UploadMeta } from '../watcher/fileWatcher';
 import { isXmlInvoice } from '../xml';
+import { emit as emitNotification } from '../notifications/events';
 
 export interface RecognitionWorker {
   processFile(filePath: string, fileName: string, engine?: string, meta?: UploadMeta): Promise<number>;
@@ -25,6 +26,27 @@ let running = false;
 let timer: NodeJS.Timeout | null = null;
 let lastAdoption = 0;
 export const retryDelaySeconds = (attempt: number) => Math.min(3600, 30 * 2 ** Math.min(7, Math.max(0, attempt - 1)));
+/** Сколько раз подряд распознавание одного файла может оборваться вместе с процессом. */
+export const MAX_INTERRUPTIONS = 3;
+/** Предел повторов после обычных ошибок (с паузой до часа — около четырёх суток). */
+export const MAX_ATTEMPTS = 100;
+const INTERRUPTED_MESSAGE = 'Распознавание этого файла несколько раз прерывалось. Нажмите «Пересканировать фото» в накладной или загрузите другое фото.';
+
+/** «Ядовитый» файл: процесс падает на нём, поэтому задание закрывается, а накладная — в ошибку. */
+async function giveUp(job: RecognitionJob): Promise<void> {
+  const inv = job.invoice_id
+    ? await invoiceRepo.getById(job.invoice_id)
+    : await invoiceRepo.findByFileHash(job.file_hash, job.owner_user_id);
+  if (inv && inv.owner_user_id === job.owner_user_id && !['processed', 'sent_to_1c', 'duplicate'].includes(inv.status)) {
+    await invoiceRepo.updateStatus(inv.id, 'error', INTERRUPTED_MESSAGE);
+    void emitNotification('recognition_error', {
+      invoice_id: inv.id, invoice_number: inv.invoice_number ?? null, supplier: inv.supplier ?? null,
+      total_sum: inv.total_sum ?? null, error_message: INTERRUPTED_MESSAGE,
+    }, null);
+  }
+  await recognitionJobRepo.settle(job, { invoiceId: inv?.id ?? job.invoice_id, error: INTERRUPTED_MESSAGE, terminal: true });
+  logger.error('Recognition abandoned: processing was interrupted repeatedly', { jobId: job.id, invoiceId: inv?.id ?? null });
+}
 
 export async function enqueueRecognitionFile(filePath: string, fileName: string, engine?: string, meta?: UploadMeta, originalName = fileName) {
   if (!Number.isSafeInteger(meta?.ownerUserId) || (meta?.ownerUserId ?? 0) <= 0) throw new Error('Владелец загрузки не определён');
@@ -82,6 +104,10 @@ export async function runRecognitionQueuePass(target: RecognitionWorker): Promis
     if (outside) return;
     const job = await recognitionJobRepo.claim(!state.available);
     if (!job) return;
+    if (job.interrupted_count >= MAX_INTERRUPTIONS) {
+      await giveUp(job);
+      return;
+    }
     let invoiceId = job.invoice_id;
     const heartbeat = setInterval(() => {
       void recognitionJobRepo.heartbeat(job).catch(error => logger.error('Recognition lease renewal failed', { jobId: job.id, error: (error as Error).message }));
@@ -138,9 +164,14 @@ export async function runRecognitionQueuePass(target: RecognitionWorker): Promis
       const failed = invoiceId ? await invoiceRepo.getById(invoiceId).catch(() => undefined) : undefined;
       // XML разбирается без модели: битый файл при повторе даст ту же ошибку. Не держим его
       // в очереди вечно (баннер «В очереди распознавания», попытки раз в час) — нужен новый файл.
-      const terminal = !!failed && failed.status === 'error' && isXmlInvoice(failed);
+      const brokenXml = !!failed && failed.status === 'error' && isXmlInvoice(failed);
+      const terminal = brokenXml || job.attempts >= MAX_ATTEMPTS;
       await recognitionJobRepo.settle(job, { invoiceId, error: text.slice(0, 2000), delaySeconds: retryDelaySeconds(job.attempts), terminal });
-      if (terminal) { logger.warn('Recognition closed: XML cannot be parsed', { jobId: job.id, invoiceId, error: text }); return; }
+      if (terminal) {
+        logger.warn(brokenXml ? 'Recognition closed: XML cannot be parsed' : 'Recognition closed: attempts limit reached',
+          { jobId: job.id, invoiceId, error: text });
+        return;
+      }
       logger.warn('Recognition kept in durable queue', { jobId: job.id, invoiceId, attempts: job.attempts, error: text });
     } finally { clearInterval(heartbeat); target.unmarkProcessing?.(job.file_path); }
   } finally { running = false; release(); }

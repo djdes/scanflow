@@ -5,7 +5,7 @@ export interface RecognitionJob {
   id: number; owner_user_id: number; file_name: string; file_path: string; file_hash: string;
   original_name: string; source: string; user_agent: string | null; force_engine: string | null;
   invoice_id: number | null; state: 'queued' | 'processing' | 'retry' | 'completed' | 'cancelled';
-  attempts: number; next_attempt_at: string; last_error: string | null; lease_token: string | null;
+  attempts: number; interrupted_count: number; next_attempt_at: string; last_error: string | null; lease_token: string | null;
   created_at: string; updated_at: string;
 }
 export type RecognitionInput = Pick<RecognitionJob, 'owner_user_id' | 'file_name' | 'file_path' | 'file_hash' | 'original_name' | 'source' | 'user_agent' | 'force_engine'> & { invoice_id?: number | null };
@@ -29,7 +29,7 @@ export const recognitionJobRepo = {
   },
   async revive(job: RecognitionJob, input: RecognitionInput) {
     await getDb().prepare(`UPDATE recognition_jobs SET state = 'queued', invoice_id = NULL, file_name = ?, file_path = ?,
-      original_name = ?, source = ?, user_agent = ?, force_engine = ?, attempts = 0, next_attempt_at = NOW(), last_error = NULL, completed_at = NULL,
+      original_name = ?, source = ?, user_agent = ?, force_engine = ?, attempts = 0, interrupted_count = 0, next_attempt_at = NOW(), last_error = NULL, completed_at = NULL,
       lease_token = NULL, lease_expires_at = NULL, updated_at = NOW() WHERE id = ? AND owner_user_id = ? AND state IN ('cancelled','completed')`)
       .run(input.file_name, input.file_path, input.original_name.slice(0, 500), input.source, input.user_agent, input.force_engine, job.id, job.owner_user_id);
     return (await this.get(job.id, job.owner_user_id))!;
@@ -59,13 +59,19 @@ export const recognitionJobRepo = {
         WHERE ((state IN ('queued','retry') AND next_attempt_at <= NOW())
           OR (state = 'processing' AND lease_expires_at <= NOW()))
           ${onlyXml ? "AND LOWER(file_name) LIKE '%.xml'" : ''}
-        ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE`).get<RecognitionJob>();
+        ORDER BY (state = 'processing'), next_attempt_at, id LIMIT 1 FOR UPDATE`).get<RecognitionJob>();
       if (!job) return null;
       const token = randomUUID();
       await db.prepare('UPDATE recognition_worker_lease SET token = ?, expires_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE) WHERE id = 1').run(token);
+      // Задание так и осталось в processing с истёкшей арендой — процесс упал или был перезапущен
+      // во время распознавания. Такие идут после остальных и считаются отдельно.
+      const interrupted = job.state === 'processing' ? 1 : 0;
       await db.prepare(`UPDATE recognition_jobs SET state = 'processing', attempts = attempts + 1,
-        lease_token = ?, lease_expires_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE), updated_at = NOW() WHERE id = ?`).run(token, job.id);
-      return { ...job, state: 'processing', attempts: Number(job.attempts) + 1, lease_token: token };
+        interrupted_count = interrupted_count + ?,
+        lease_token = ?, lease_expires_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE), updated_at = NOW() WHERE id = ?`)
+        .run(interrupted, token, job.id);
+      return { ...job, state: 'processing', attempts: Number(job.attempts) + 1,
+        interrupted_count: Number(job.interrupted_count) + interrupted, lease_token: token };
     });
   },
   async heartbeat(job: RecognitionJob): Promise<boolean> {

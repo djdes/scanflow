@@ -236,7 +236,7 @@ export async function dispatchSupplierExtract(jobId: number, token: string, ext:
   const pf = await resolvePfConfig();
   const photoUrl = `${config.publicBaseUrl}/api/dispatcher/photo-job/${jobId}?token=${token}`;
   const callbackUrl = `${config.publicBaseUrl}/api/dispatcher/supplier-result/${jobId}`;
-  const promptUrl = `${config.publicBaseUrl}/api/dispatcher/prompt-supplier`;
+  const promptUrl = `${config.publicBaseUrl}/api/dispatcher/prompt-supplier?jobId=${jobId}&token=${token}`;
 
   const description = buildSupplierDescription({ jobId, photoUrl, callbackUrl, token, promptUrl, ext });
   const taskId = await postPfTask(pf.token, pf.projectId, description);

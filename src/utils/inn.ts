@@ -27,3 +27,15 @@ export function isValidInn(inn: string | null | undefined): boolean {
   if (d.length === 10) return checkDigit(d, WEIGHTS_10) === d[9];
   return checkDigit(d, WEIGHTS_12_FIRST) === d[10] && checkDigit(d, WEIGHTS_12_SECOND) === d[11];
 }
+
+/**
+ * ИНН из документа или распознавания: только 10 или 12 цифр (пробелы и «ИНН»
+ * убираются, из «ИНН/КПП» берётся первая часть). Всё остальное — null: в поле ИНН
+ * не должно попасть произвольное содержимое. Контрольная сумма здесь не проверяется —
+ * ошибочные цифры сохраняются и помечаются отдельно.
+ */
+export function normalizeInn(value: string | number | null | undefined): string | null {
+  if (value == null) return null;
+  const s = String(value).replace(/\s+/g, '').replace(/^ИНН:?/i, '').split('/')[0];
+  return /^(\d{10}|\d{12})$/.test(s) ? s : null;
+}

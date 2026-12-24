@@ -240,8 +240,8 @@ const Suppliers = {
         <td data-label="Проверен">${s.verified ? '<span class="badge badge-ok" style="padding:2px 8px">✓</span>' : '<span class="badge badge-warn" style="padding:2px 8px">!</span>'}</td>
         <td data-label="Последний платёж">${App.esc(this._shortDate(s.last_used_at) || '—')}</td>
         <td class="cell-action">
-          <button class="btn btn-outline btn-sm" onclick="Suppliers.edit('${App.esc(s.inn)}')" aria-label="Изменить реквизиты ${App.esc(s.name)}">Изменить</button>
-          <button type="button" class="btn-icon-gear" aria-haspopup="menu" aria-label="Другие действия с поставщиком ${App.esc(s.name)}" title="Другие действия" onclick="Suppliers.openRowMenu('${App.esc(s.inn)}', ${canMerge ? 1 : 0}, this)">•••</button>
+          <button class="btn btn-outline btn-sm" data-inn="${App.esc(s.inn)}" onclick="Suppliers.edit(this.dataset.inn)" aria-label="Изменить реквизиты ${App.esc(s.name)}">Изменить</button>
+          <button type="button" class="btn-icon-gear" aria-haspopup="menu" aria-label="Другие действия с поставщиком ${App.esc(s.name)}" title="Другие действия" data-inn="${App.esc(s.inn)}" onclick="Suppliers.openRowMenu(this.dataset.inn, ${canMerge ? 1 : 0}, this)">•••</button>
         </td>
       </tr>
     `).join('');

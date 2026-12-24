@@ -2,10 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { pdfToImages, isPdfPath } from '../../src/ocr/pdfPages';
+import { loadImage } from '@napi-rs/canvas';
+import { pdfToImages, isPdfPath, PDF_MAX_PAGE_PIXELS, PDF_MAX_PAGE_SIDE } from '../../src/ocr/pdfPages';
 
 /** Небольшой правильный PDF: страницы с текстом, таблица xref с точными смещениями. */
-function buildPdf(pageTexts: string[]): Buffer {
+function buildPdf(pageTexts: string[], mediaBox = '0 0 200 200'): Buffer {
   const objects: string[] = [];
   const pageIds = pageTexts.map((_, i) => 3 + i * 2);
   const fontId = 3 + pageTexts.length * 2;
@@ -14,7 +15,7 @@ function buildPdf(pageTexts: string[]): Buffer {
   pageTexts.forEach((text, i) => {
     const pageId = pageIds[i];
     const stream = `BT /F1 24 Tf 20 100 Td (${text}) Tj ET`;
-    objects[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents ${pageId + 1} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`;
+    objects[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [${mediaBox}] /Contents ${pageId + 1} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`;
     objects[pageId + 1] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
   });
   objects[fontId] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
@@ -59,6 +60,19 @@ describe('pdfToImages', () => {
       expect(pages.paths).toHaveLength(1);
       expect(pages.totalPages).toBe(3);
       expect(pages.truncated).toBe(true);
+    } finally {
+      pages.cleanup();
+    }
+  }, 60_000);
+
+  it('огромный лист рисуется в пределах ограничения пикселей', async () => {
+    const pdf = path.join(dir, 'huge.pdf');
+    fs.writeFileSync(pdf, buildPdf(['Huge'], '0 0 200000 100000'));
+    const pages = await pdfToImages(pdf);
+    try {
+      const image = await loadImage(fs.readFileSync(pages.paths[0]));
+      expect(Math.max(image.width, image.height)).toBeLessThanOrEqual(PDF_MAX_PAGE_SIDE + 1);
+      expect(image.width * image.height).toBeLessThanOrEqual(PDF_MAX_PAGE_PIXELS * 1.01);
     } finally {
       pages.cleanup();
     }

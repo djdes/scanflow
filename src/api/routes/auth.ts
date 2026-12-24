@@ -12,8 +12,10 @@ import {
 } from '../../auth/password';
 import { sendAuthEmail } from '../../utils/mailer';
 import { logger } from '../../utils/logger';
+import { config } from '../../config';
 import { consentRepo } from '../../database/repositories/consentRepo';
 import { PD_CONSENT_VERSION } from '../../legal/documents';
+import { isReservedEmail, isReservedUsername } from '../../auth/reservedIdentity';
 
 const router = Router();
 
@@ -55,10 +57,14 @@ async function recordPdConsent(req: Request, userId: number, email: string): Pro
   }
 }
 
-// Public origin для magic-ссылки в письме. На проде это https://scanflow.ru
-// (берётся из env). Локально fallback на тот же сервер по hostname запроса.
+// Public origin для ссылок в письмах и QR-входа. В проде — только из настроек
+// (PUBLIC_ORIGIN, затем PUBLIC_BASE_URL, по умолчанию https://scanflow.ru):
+// заголовок Host присылает клиент, по нему ссылку для входа строить нельзя.
+// Локально — адрес запроса.
 function publicOrigin(req: Request): string {
-  return process.env.PUBLIC_ORIGIN || `${req.protocol}://${req.get('host') || 'localhost'}`;
+  if (process.env.PUBLIC_ORIGIN) return process.env.PUBLIC_ORIGIN;
+  if (process.env.NODE_ENV === 'production') return config.publicBaseUrl.replace(/\/$/, '');
+  return `${req.protocol}://${req.get('host') || 'localhost'}`;
 }
 
 function loginSession(user: User) {
@@ -118,7 +124,7 @@ async function reserveUsernameFromEmail(email: string): Promise<string> {
   if (base.length < 3) base = `user${base}`;
   if (base.length > 28) base = base.slice(0, 28);
 
-  if (!(await userRepo.findByUsername(base))) return base;
+  if (!isReservedUsername(base) && !(await userRepo.findByUsername(base))) return base;
   for (let i = 2; i < 100; i++) {
     const candidate = `${base}${i}`.slice(0, 30);
     if (!(await userRepo.findByUsername(candidate))) return candidate;
@@ -169,6 +175,12 @@ router.post('/login', async (req: Request, res: Response) => {
 //
 // Rate-limited (общий /api/auth лимитер: 20 запросов / 5 минут per-IP).
 router.post('/register', async (req: Request, res: Response) => {
+  // Регистрация с выдачей ключа прямо в ответе, без подтверждения почты: интерфейс
+  // ею не пользуется (он идёт через /register-email). Выключена по умолчанию.
+  if (process.env.OPEN_REGISTRATION !== 'true') {
+    res.status(410).json({ error: 'Зарегистрируйтесь по email на главной странице', code: 'registration_disabled' });
+    return;
+  }
   const { username, password, email } = (req.body ?? {}) as {
     username?: string;
     password?: string;
@@ -196,8 +208,12 @@ router.post('/register', async (req: Request, res: Response) => {
 
   const cleanUsername = username.trim();
   const existing = await userRepo.findByUsername(cleanUsername);
-  if (existing) {
+  if (existing || isReservedUsername(cleanUsername)) {
     res.status(409).json({ error: 'Логин уже занят' });
+    return;
+  }
+  if (trimmedEmail && (isReservedEmail(trimmedEmail) || (await userRepo.findByEmail(trimmedEmail)))) {
+    res.status(409).json({ error: 'Этот email нельзя использовать' });
     return;
   }
 
@@ -250,6 +266,10 @@ router.post('/register-email', async (req: Request, res: Response) => {
     // акаунт в системе у другого пользователя.
     return sendCredentialsAndRespond(req, res, existingByEmail.id, 'recover', trimmedEmail);
   }
+  if (isReservedEmail(trimmedEmail)) {
+    res.status(409).json({ error: 'Этот email нельзя использовать' });
+    return;
+  }
 
   const username = await reserveUsernameFromEmail(trimmedEmail);
   const tempPassword = generatePassword(12);
@@ -298,7 +318,9 @@ router.post('/register-email', async (req: Request, res: Response) => {
 // POST /api/auth/recover — восстановление по email. Всегда отвечаем 200 с
 // нейтральным сообщением — чтобы атакующий не мог проверять существование
 // email перебором (email enumeration). Внутри: если email есть в БД —
-// перегенерим пароль + magic_token и отправим письмо.
+// отправим письмо с новым паролем и ссылкой. Пароль меняется только после
+// перехода по ссылке (consumeMagicToken): запрос чужого восстановления ничего
+// в аккаунте не меняет.
 router.post('/recover', async (req: Request, res: Response) => {
   const { email } = (req.body ?? {}) as { email?: string };
   const trimmedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -318,7 +340,7 @@ router.post('/recover', async (req: Request, res: Response) => {
   return sendCredentialsAndRespond(req, res, user.id, 'recover', trimmedEmail, user.username);
 });
 
-// Общий путь: перегенерим пароль/токен, сохраним, отправим письмо, ответим 200.
+// Общий путь: новый пароль (отложенный) и токен, письмо, ответ 200.
 // Используется и /register-email (при коллизии email), и /recover.
 async function sendCredentialsAndRespond(
   req: Request,
@@ -333,8 +355,7 @@ async function sendCredentialsAndRespond(
   const magic_token = generateMagicToken();
 
   try {
-    await userRepo.updatePasswordHash(userId, password_hash);
-    await userRepo.setMagicToken(userId, magic_token, magicTokenExpiry());
+    await userRepo.setMagicToken(userId, magic_token, magicTokenExpiry(), password_hash);
   } catch (e) {
     logger.error('recover: failed to update creds', { userId, error: (e as Error).message });
     res.status(500).json({ error: 'Внутренняя ошибка. Попробуйте позже.' });

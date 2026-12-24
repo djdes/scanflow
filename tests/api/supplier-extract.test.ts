@@ -126,8 +126,21 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('supplier requisite
     expect(ok.status).toBe(404); // token valid, but the fixture file isn't on disk
   });
 
-  it('prompt-supplier serves a non-empty plain-text prompt', async () => {
-    const res = await request(app).get('/api/dispatcher/prompt-supplier');
+  it('extract-status of another company is not found', async () => {
+    await getDb().prepare(
+      `INSERT INTO users (id, username, password_hash, api_key, role, notify_events)
+       VALUES (2, 'other', 'x', 'other-key', 'user', '[]')`
+    ).run();
+    const id = await makeJob();
+    const st = await request(app).get(`/api/suppliers/extract-status/${id}`).set('X-API-Key', 'other-key');
+    expect(st.status).toBe(404);
+  });
+
+  it('prompts are served only with a task token', async () => {
+    expect((await request(app).get('/api/dispatcher/prompt')).status).toBe(401);
+    expect((await request(app).get('/api/dispatcher/prompt-supplier')).status).toBe(401);
+    const id = await makeJob();
+    const res = await request(app).get(`/api/dispatcher/prompt-supplier?jobId=${id}&token=${TOKEN}`);
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/plain');
     expect(res.text).toContain('ПОЛУЧАТЕЛ'); // payee-focused

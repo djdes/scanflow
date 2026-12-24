@@ -1,4 +1,5 @@
 import { getDb } from '../db';
+import { generateApiKey } from '../../auth/password';
 import type { NotifyConfig, NotifyMode, EventType } from '../../notifications/types';
 import { DEFAULT_EVENT_TYPES } from '../../notifications/types';
 
@@ -23,7 +24,21 @@ export interface User {
   telegram_chat_id: string | null;
   telegram_bot_token: string | null;
   sber_purpose_template: string;
+  /** Когда владелец подтвердил почту переходом по ссылке из письма; null — не подтверждена. */
+  email_verified_at?: string | null;
+  /** Пароль из письма восстановления: вступает в силу после перехода по ссылке. */
+  pending_password_hash?: string | null;
 }
+
+/** При смене адреса всё, что было выдано на старый (подтверждение, ссылка, отложенный
+ *  пароль), недействительно. Колонки стоят в SET до `email = ?`: MySQL вычисляет SET
+ *  слева направо и должен сравнивать со старым адресом. */
+const EMAIL_CHANGE_RESETS = [
+  'email_verified_at = IF(email <=> ?, email_verified_at, NULL)',
+  'pending_password_hash = IF(email <=> ?, pending_password_hash, NULL)',
+  'magic_token_expires_at = IF(email <=> ?, magic_token_expires_at, NULL)',
+  'magic_token = IF(email <=> ?, magic_token, NULL)',
+];
 
 export interface AdminUserListItem {
   id: number;
@@ -159,15 +174,16 @@ export const userRepo = {
       vals.push(fields.username);
     }
     if (fields.email !== undefined) {
-      sets.push('email = ?');
-      vals.push(fields.email);
+      sets.push(...EMAIL_CHANGE_RESETS, 'email = ?');
+      vals.push(...EMAIL_CHANGE_RESETS.map(() => fields.email), fields.email);
     }
     if (fields.company_name !== undefined) {
       sets.push('company_name = ?');
       vals.push(fields.company_name);
     }
     if (fields.password_hash !== undefined) {
-      sets.push('password_hash = ?');
+      // Новый пароль отменяет ещё не подтверждённый пароль из письма восстановления.
+      sets.push('password_hash = ?', 'pending_password_hash = NULL');
       vals.push(fields.password_hash);
     }
     if (fields.api_key !== undefined) {
@@ -224,8 +240,10 @@ export const userRepo = {
   },
 
   async findByEmail(email: string): Promise<User | undefined> {
+    // Если адрес записан у нескольких аккаунтов (старые дубли), выбираем того,
+    // кто подтвердил почту, затем самый ранний.
     return getDb()
-      .prepare('SELECT * FROM users WHERE email = ? LIMIT 1')
+      .prepare('SELECT * FROM users WHERE email = ? ORDER BY (email_verified_at IS NULL), id LIMIT 1')
       .get<User>(email);
   },
 
@@ -265,6 +283,13 @@ export const userRepo = {
     ).get<User>(token);
   },
 
+  /**
+   * Вход по ссылке из письма — доказательство владения почтой. При первом таком
+   * доказательстве ключ API заменяется (кроме администраторов: их ключом
+   * пользуются интеграции), а подписки уведомлений удаляются — сеансы, открытые
+   * до подтверждения кем-то другим, перестают работать. Отложенный пароль из
+   * письма восстановления вступает в силу здесь же.
+   */
   async consumeMagicToken(token: string): Promise<User | undefined> {
     return getDb().transaction(async (txn) => {
       const user = await txn.prepare(
@@ -276,23 +301,42 @@ export const userRepo = {
       ).get<User>(token);
       if (!user) return undefined;
 
+      const isAdmin = user.role === 'admin' || Boolean(user.is_superadmin);
+      const rotate = !user.email_verified_at && !isAdmin;
+      const apiKey = rotate ? generateApiKey() : user.api_key;
+      const dropPhoneLogin = rotate || Boolean(user.pending_password_hash);
+
       const result = await txn.prepare(
         `UPDATE users
             SET magic_token = NULL,
                 magic_token_expires_at = NULL,
-                last_login_at = NOW()
+                last_login_at = NOW(),
+                password_hash = COALESCE(pending_password_hash, password_hash),
+                pending_password_hash = NULL,
+                email_verified_at = COALESCE(email_verified_at, NOW()),
+                api_key = ?,
+                phone_login_hash = IF(?, NULL, phone_login_hash),
+                phone_login_expires_at = IF(?, NULL, phone_login_expires_at)
           WHERE id = ? AND magic_token = ?`
-      ).run(user.id, token);
-      return result.changes === 1 ? user : undefined;
+      ).run(apiKey, dropPhoneLogin ? 1 : 0, dropPhoneLogin ? 1 : 0, user.id, token);
+      if (result.changes !== 1) return undefined;
+      if (rotate) await txn.prepare('DELETE FROM push_subscriptions WHERE owner_user_id = ?').run(user.id);
+      return { ...user, api_key: apiKey };
     });
   },
 
   // Set/clear the magic token. Callers should provide a finite expiry; null is
   // retained only so old rows and explicit token clearing remain compatible.
-  async setMagicToken(id: number, token: string | null, expiresAt: Date | null = null): Promise<void> {
+  // pendingPasswordHash — пароль из письма восстановления (см. consumeMagicToken).
+  async setMagicToken(
+    id: number,
+    token: string | null,
+    expiresAt: Date | null = null,
+    pendingPasswordHash: string | null = null,
+  ): Promise<void> {
     await getDb()
-      .prepare('UPDATE users SET magic_token = ?, magic_token_expires_at = ? WHERE id = ?')
-      .run(token, expiresAt, id);
+      .prepare('UPDATE users SET magic_token = ?, magic_token_expires_at = ?, pending_password_hash = ? WHERE id = ?')
+      .run(token, expiresAt, pendingPasswordHash, id);
   },
 
   async touchLastLogin(id: number): Promise<void> {
@@ -389,8 +433,8 @@ export const userRepo = {
     const fields: string[] = [];
     const values: unknown[] = [];
     if (cfg.email !== undefined) {
-      fields.push('email = ?');
-      values.push(cfg.email);
+      fields.push(...EMAIL_CHANGE_RESETS, 'email = ?');
+      values.push(...EMAIL_CHANGE_RESETS.map(() => cfg.email), cfg.email);
     }
     if (cfg.notify_mode !== undefined) {
       fields.push('notify_mode = ?');

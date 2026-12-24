@@ -277,7 +277,7 @@ const Operations = {
             <div class="supplier-score-card__issues">Ошибки ${row.errors} · Расхождения ${row.mismatches} · Цены выше нормы ${row.elevated_prices} · Просрочки ${row.overdue}</div>
             ${row.verification_risk ? `<div class="supplier-risk">Риск реквизитов: ${App.esc((() => { try { return JSON.parse(row.verification_risk).join(', '); } catch { return row.verification_risk; } })())}</div>` : ''}
             ${row.supplier_inn ? (this.data.permissions?.manage
-              ? `<label class="supplier-terms">Срок оплаты <input type="number" min="0" max="365" value="${row.payment_terms_days}" onchange="Operations.saveTerms('${App.esc(row.supplier_inn)}', this.value)"> дней</label>`
+              ? `<label class="supplier-terms">Срок оплаты <input type="number" min="0" max="365" value="${row.payment_terms_days}" data-inn="${App.esc(row.supplier_inn)}" onchange="Operations.saveTerms(this.dataset.inn, this.value)"> дней</label>`
               : `<span class="supplier-terms">Срок оплаты: ${row.payment_terms_days} дней</span>`) : ''}
           </div>`).join('')}</div>
       </article>`;

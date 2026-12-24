@@ -64,7 +64,15 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('registration requi
     expect(await consentRepo.listByEmail('twice@example.test')).toHaveLength(2);
   });
 
-  it('API /register also needs consent', async () => {
+  it('API /register is off unless OPEN_REGISTRATION=true', async () => {
+    const res = await request(app).post('/api/auth/register')
+      .send({ username: 'api_user', password: 'secret123', email: 'api@example.test', pd_consent: true });
+    expect(res.status).toBe(410);
+    expect(await userRepo.findByEmail('api@example.test')).toBeFalsy();
+  });
+
+  it('API /register (when enabled) also needs consent', async () => {
+    vi.stubEnv('OPEN_REGISTRATION', 'true');
     const body = { username: 'api_user', password: 'secret123', email: 'api@example.test' };
     const denied = await request(app).post('/api/auth/register').send(body);
     expect(denied.status).toBe(400);
@@ -72,5 +80,10 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('registration requi
     const ok = await request(app).post('/api/auth/register').send({ ...body, pd_consent: true });
     expect(ok.status).toBe(201);
     expect(await consentRepo.listByEmail('api@example.test')).toHaveLength(1);
+    // Чужой адрес вторым аккаунтом не занять.
+    const dup = await request(app).post('/api/auth/register')
+      .send({ ...body, username: 'api_user2', email: 'API@example.test', pd_consent: true });
+    expect(dup.status).toBe(409);
+    vi.unstubAllEnvs();
   });
 });

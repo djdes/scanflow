@@ -340,6 +340,13 @@ describe('продавец: разные виды участника', () => {
     expect(r.warnings).toContain('В документе нет ИНН продавца');
   });
 
+  it('ИНН с посторонним содержимым не сохраняется', () => {
+    const r = parseFnsInvoiceXml(xml(upd503().toString('utf8')
+      .replace('ИННЮЛ="7701234560"', `ИННЮЛ="');alert(document.cookie);//"`)));
+    expect(r.data.supplier_inn).toBeUndefined();
+    expect(r.warnings).toContain('ИНН продавца в документе записан не цифрами — не сохранён');
+  });
+
   it('нет сведений о продавце — замечание', () => {
     const r = parseFnsInvoiceXml(xml(upd503().toString('utf8').replace(/<СвПрод>.*?<\/СвПрод>/s, '')));
     expect(r.data.supplier).toBeUndefined();

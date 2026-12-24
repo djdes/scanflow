@@ -32,7 +32,7 @@
  * а итог сверит recalculateTotal (флаг «требует проверки»), как у фото.
  */
 import type { ParsedInvoiceData, ParsedInvoiceItem } from '../ocr/types';
-import { isValidInn } from '../utils/inn';
+import { isValidInn, normalizeInn } from '../utils/inn';
 import { canonUnit } from '../mapping/unitConverter';
 import {
   attr, child, childrenNamed, decodeXmlBytes, descendant, findAll, findFirst, parseXml,
@@ -369,9 +369,11 @@ function assemble(a: Assembled, warnings: string[]): ParsedInvoiceData {
     warnings.push(`Сумма строк ${money(lineTotal)} не равна итогу документа ${money(a.docTotal)}`);
   }
   if (!a.number) warnings.push('В документе нет номера');
+  const sellerInn = normalizeInn(a.seller?.inn);
   if (!a.seller) warnings.push('В документе нет сведений о продавце');
   else if (!a.seller.inn) warnings.push('В документе нет ИНН продавца');
-  else if (!isValidInn(a.seller.inn)) warnings.push(`ИНН продавца ${a.seller.inn} не проходит проверку контрольной суммы`);
+  else if (!sellerInn) warnings.push('ИНН продавца в документе записан не цифрами — не сохранён');
+  else if (!isValidInn(sellerInn)) warnings.push(`ИНН продавца ${sellerInn} не проходит проверку контрольной суммы`);
 
   const s = a.seller;
   return {
@@ -379,7 +381,7 @@ function assemble(a: Assembled, warnings: string[]): ParsedInvoiceData {
     invoice_number: a.number ?? undefined,
     invoice_date: a.date,
     supplier: s?.name ?? undefined,
-    supplier_inn: s?.inn ?? undefined,
+    supplier_inn: sellerInn ?? undefined,
     supplier_kpp: s?.kpp ?? undefined,
     supplier_bik: s?.bik ?? undefined,
     supplier_account: s?.account ?? undefined,

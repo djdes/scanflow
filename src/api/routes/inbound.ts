@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import { MULTIPART_UTF8 } from '../../utils/uploadFileName';
 import path from 'path';
@@ -23,7 +23,8 @@ const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.
 const emailUpload = multer({
   ...MULTIPART_UTF8,
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024, files: 10 },
+  // Всё лежит в памяти: ограничены и файлы, и поля письма.
+  limits: { fileSize: 20 * 1024 * 1024, files: 10, fields: 100, parts: 110, fieldSize: 1024 * 1024 },
 });
 
 function digest(value: string): string {
@@ -136,14 +137,20 @@ inboundConfigRouter.post('/email/disable', async (req: Request, res: Response) =
   res.json({ success: true });
 });
 
-inboundPublicRouter.post('/email/:userId', emailUpload.any(), async (req: Request, res: Response) => {
+// Токен проверяется до разбора тела: без него вложения в память не читаются.
+async function requireEmailToken(req: Request, res: Response, next: NextFunction): Promise<void> {
   const userId = Number(req.params.userId);
-  if (!Number.isFinite(userId)) return res.status(404).json({ error: 'Not found' });
-  const channel = await inboundChannelRepo.get(userId);
+  const channel = Number.isInteger(userId) ? await inboundChannelRepo.get(userId) : undefined;
   const inboundToken = String(req.headers['x-inbound-token'] || '');
   if (channel?.email_enabled !== 1 || !secretMatches(inboundToken, channel.email_secret_hash)) {
-    return res.status(404).json({ error: 'Not found' });
+    res.status(404).json({ error: 'Not found' });
+    return;
   }
+  next();
+}
+
+inboundPublicRouter.post('/email/:userId', requireEmailToken, emailUpload.any(), async (req: Request, res: Response) => {
+  const userId = Number(req.params.userId);
   const files = (req.files as Express.Multer.File[] | undefined) || [];
   if (files.length === 0) return res.status(400).json({ error: 'No supported attachments' });
   const accepted: string[] = [];

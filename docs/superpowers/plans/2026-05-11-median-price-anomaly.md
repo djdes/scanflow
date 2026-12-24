@@ -1127,7 +1127,7 @@ If `--text-muted` is already defined elsewhere in the file, the `var()` fallback
 
 Make sure the dev server is running on port 8899 (per the earlier session: `npm run dev`).
 
-Open `http://localhost:8899/` in a browser, log in as `admin` / `Desdes123`, open an invoice that has 3+ prior matched-unit deliveries for at least one GUID (the existing 43 prod invoices likely have several). Visually verify:
+Open `http://localhost:8899/` in a browser, log in as `admin` / `<ADMIN_PASSWORD>`, open an invoice that has 3+ prior matched-unit deliveries for at least one GUID (the existing 43 prod invoices likely have several). Visually verify:
 - A new «Обычная» column shows median + «N поставок».
 - Items where current price > 25% above median have orange row background; > 50% red.
 - Items without enough history have an empty cell and no row color.
@@ -1168,8 +1168,8 @@ In a test DB (`DB_NAME=scanflow_test`), run `runMigrations` twice in a row. Easi
 With the dev server running:
 
 ```bash
-curl -s -H "X-API-Key: $(python -c "import pymysql; c=pymysql.connect(host='192.168.33.3',port=3306,user='scanflow',password='bW72yelUrlS39Ncr',database='scanflow').cursor(); c.execute('SELECT api_key FROM users WHERE id=1'); print(c.fetchone()[0])")" \
-  http://localhost:8899/api/invoices/$(python -c "import pymysql; c=pymysql.connect(host='192.168.33.3',port=3306,user='scanflow',password='bW72yelUrlS39Ncr',database='scanflow').cursor(); c.execute('SELECT id FROM invoices ORDER BY id DESC LIMIT 1'); print(c.fetchone()[0])") \
+curl -s -H "X-API-Key: $(python -c "import pymysql; c=pymysql.connect(host='192.168.33.3',port=3306,user='scanflow',password='<DB_PASSWORD>',database='scanflow').cursor(); c.execute('SELECT api_key FROM users WHERE id=1'); print(c.fetchone()[0])")" \
+  http://localhost:8899/api/invoices/$(python -c "import pymysql; c=pymysql.connect(host='192.168.33.3',port=3306,user='scanflow',password='<DB_PASSWORD>',database='scanflow').cursor(); c.execute('SELECT id FROM invoices ORDER BY id DESC LIMIT 1'); print(c.fetchone()[0])") \
   | python -m json.tool | head -60
 ```
 

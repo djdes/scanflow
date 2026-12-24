@@ -258,7 +258,10 @@ router.get('/extract-status/:jobId', async (req: Request, res: Response) => {
   const id = parseInt(req.params.jobId as string, 10);
   if (!Number.isFinite(id)) return res.status(400).json({ error: 'invalid job id' });
   const job = await supplierExtractJobRepo.getById(id);
-  if (!job) return res.status(404).json({ error: 'Распознавание выписки не найдено' });
+  // Реквизиты из документа видит только тот, кто его загрузил (и администратор).
+  if (!job || (job.owner_user_id !== req.user?.id && req.user?.role !== 'admin')) {
+    return res.status(404).json({ error: 'Распознавание выписки не найдено' });
+  }
   if (job.status === 'done') {
     let extracted: unknown = null;
     try { extracted = JSON.parse(job.result_json || '{}'); } catch { extracted = {}; }

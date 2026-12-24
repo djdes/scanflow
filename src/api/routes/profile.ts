@@ -10,6 +10,7 @@ import { logger } from '../../utils/logger';
 import { hashPassword } from '../../auth/password';
 import { getEngineFlags } from '../../services/engineFlags';
 import { getCompanyAllKgSetting, setCompanyAllKg } from '../../services/companyUnits';
+import { isReservedEmail } from '../../auth/reservedIdentity';
 
 const router = Router();
 
@@ -60,7 +61,16 @@ router.patch('/', async (req: Request, res: Response) => {
     if (email !== null && (typeof email !== 'string' || !EMAIL_RX.test(email))) {
       res.status(400).json({ error: 'Неверный email' }); return;
     }
-    userUpdate.email = email;
+    const next = typeof email === 'string' ? email.toLowerCase() : null;
+    // Адрес — это вход и восстановление доступа: чужой занять нельзя. Проверяем
+    // только при смене, чтобы сохранение профиля со своим адресом не ломалось.
+    if (next && next !== (req.user.email ?? '').toLowerCase()) {
+      const other = await userRepo.findByEmail(next);
+      if ((other && other.id !== req.user.id) || (isReservedEmail(next) && !req.user.is_superadmin)) {
+        res.status(409).json({ error: 'Этот email уже используется другим аккаунтом' }); return;
+      }
+    }
+    userUpdate.email = next;
   }
   if (notify_mode !== undefined) {
     if (!ALL_NOTIFY_MODES.includes(notify_mode as NotifyMode)) {
