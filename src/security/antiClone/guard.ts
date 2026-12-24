@@ -33,7 +33,6 @@ const SENDS_PER_HOUR = 5;
 
 interface GuardedUser {
   id: number;
-  username: string;
   role: string;
   is_superadmin?: boolean;
   email?: string | null;
@@ -92,14 +91,14 @@ function oncePer(state: AccountState, kind: string, interval: number, now: numbe
   return true;
 }
 
-function alert(kind: string, user: GuardedUser, what: string, details: { reasons?: string[]; ip?: string }): void {
+/** Account number and signals only: the alert goes through Telegram, IP and browser stay in the server log. */
+function alert(kind: string, userId: number, what: string, reasons: string[] = []): void {
   const parts = [
-    `ScanFlow, защита от копирования: аккаунт «${user.username}» (№${user.id}) — ${what}.`,
-    details.reasons?.length ? `Признаки: ${details.reasons.join(', ')}.` : '',
-    details.ip ? `IP ${details.ip}.` : '',
-    `Если это ваша автоматизация, добавьте ${user.id} в ANTI_CLONE_ALLOW_USER_IDS.`,
+    `ScanFlow, защита от копирования: аккаунт №${userId} — ${what}.`,
+    reasons.length ? `Признаки: ${reasons.join(', ')}.` : '',
+    `Подробности — в журнале сервера. Если это ваша автоматизация, добавьте ${userId} в ANTI_CLONE_ALLOW_USER_IDS.`,
   ];
-  void alertPlatformOwner(`${kind}:${user.id}`, parts.filter(Boolean).join(' '));
+  void alertPlatformOwner(`${kind}:${userId}`, parts.filter(Boolean).join(' '));
 }
 
 /** Delivery is impossible: never lock a real user out. */
@@ -109,7 +108,7 @@ function failOpen(state: AccountState, user: GuardedUser, why: string, now: numb
   state.suppressedUntil = now + SUPPRESS_MS;
   logger.warn('anti-clone: confirmation impossible, not blocking', { userId: user.id, why });
   if (oncePer(state, 'open', DAY_MS, now)) {
-    alert('acl_open', user, `проверку запросить не удалось (${why}), доступ не ограничен`, {});
+    alert('acl_open', user.id, `проверку запросить не удалось (${why}), доступ не ограничен`);
   }
 }
 
@@ -153,7 +152,7 @@ async function evaluate(req: Request, res: Response, user: GuardedUser, mode: An
   if (cleared) {
     if (oncePer(state, 'flagged', DAY_MS, now)) {
       logger.warn('anti-clone: automation after confirmation, throttling', details);
-      alert('acl_flag', user, 'после подтверждения снова признаки автоматизации, запросы замедлены', details);
+      alert('acl_flag', user.id, 'после подтверждения снова признаки автоматизации, запросы замедлены', reasons);
     }
     // Only the automated traffic is slowed: a person in a normal browser on the same account is not.
     if (!reasons.includes('trap') && !automation && !signals?.webdriver) return false;
@@ -175,7 +174,7 @@ async function evaluate(req: Request, res: Response, user: GuardedUser, mode: An
   state.challenge = { ...channel, until: now + CHALLENGE_TTL_MS };
   state.code = null;
   logger.warn('anti-clone: confirmation required', details);
-  if (oncePer(state, 'challenge', DAY_MS, now)) alert('acl_check', user, 'запрошено подтверждение по коду', details);
+  if (oncePer(state, 'challenge', DAY_MS, now)) alert('acl_check', user.id, 'запрошено подтверждение по коду', reasons);
   return respondChallenge(res, state.challenge);
 }
 
