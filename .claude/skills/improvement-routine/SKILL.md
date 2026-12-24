@@ -152,3 +152,9 @@ RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходника�
 claude.ai/code → настройки среды рутины → **Setup script**: вставить содержимое
 `env-setup.sh` (или `bash /home/user/scanflow/.claude/skills/improvement-routine/env-setup.sh`,
 если репозитории к этому моменту уже клонированы). Тогда `npm ci` не тратит время в каждом заходе.
+
+## Стык годов (идея 25.12)
+
+`bash year-audit.sh` (рядом) — в декабре–январе: что устареет 1 января (копирайт, год в заголовках,
+дедлайны «до 31 декабря»). Так найден «© 2026», вписанный руками в scanflow и HASSR-Online.
+Производственный календарь 2027 у HASSR-Online и yesbeatru уже есть — не проверять повторно.

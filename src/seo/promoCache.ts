@@ -9,6 +9,7 @@ import { LEGAL_PAGES, LegalPage, legalOperator, renderLegalPage } from '../legal
 import { applyHeroVariants, injectSiteConfig, siteConfig } from './siteConfig';
 import { injectArticleJsonLd } from './articleSchema';
 import { buildLlmsTxt } from './llmsTxt';
+import { applyCopyrightYear, moscowYear } from './copyrightYear';
 import {
   buildArticleMarkdown,
   buildBlogIndexMarkdown,
@@ -26,7 +27,7 @@ const DATASET_NAME = 'promo-bundle';
  * (новое поле, новая вставка в <head>), иначе снимок, собранный прежним кодом
  * при тех же файлах public/, отдавался бы и дальше.
  */
-const BUNDLE_FORMAT = 4; // 4: видеообзор и листовка в llms.txt; 3: sitemap без «сегодня» в lastmod
+const BUNDLE_FORMAT = 5; // 5: год в копирайте; 4: видеообзор и листовка в llms.txt; 3: sitemap без «сегодня» в lastmod
 
 export interface ScanflowPromoBundle {
   landingHtml: string;
@@ -88,10 +89,13 @@ function statStamp(filePath: string): string {
 
 export function computePromoSourceSignature(
   publicDir: string = path.resolve(process.cwd(), 'public'),
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  now: Date = new Date()
 ): string {
   const h = crypto.createHash('sha256');
   h.update(`format:${BUNDLE_FORMAT}`);
+  // Смена года меняет копирайт на страницах — снимок должен пересобраться.
+  h.update(`year:${moscowYear(now)}`);
   h.update(JSON.stringify(siteConfig(env)));
   h.update(JSON.stringify(legalOperator(env)));
   h.update(statStamp(path.join(publicDir, 'index.html')));
@@ -118,8 +122,10 @@ export function computePromoSourceSignature(
 
 export function buildPromoBundleFromDiskSources(
   publicDir: string = path.resolve(process.cwd(), 'public'),
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  now: Date = new Date()
 ): ScanflowPromoBundle {
+  const year = moscowYear(now);
   const cfg = siteConfig(env);
   const operator = legalOperator(env);
   const articles = loadArticles(path.join(publicDir, 'blog', 'articles.json'));
@@ -216,10 +222,14 @@ export function buildPromoBundleFromDiskSources(
   const llmsTxt = buildLlmsTxt(SITE, rawLanding, articles);
   const llmsFullTxt = buildLlmsFullTxt(llmsTxt, landingMarkdown, articlesMdOrdered);
 
+  const withYear = (html: string) => applyCopyrightYear(html, year);
+  for (const entry of Object.values(articlesBySlug)) entry.html = withYear(entry.html);
+  for (const entry of Object.values(legalBySlug)) entry.html = withYear(entry.html);
+
   return {
-    landingHtml,
+    landingHtml: withYear(landingHtml),
     landingMarkdown,
-    blogIndexHtml,
+    blogIndexHtml: withYear(blogIndexHtml),
     blogIndexMarkdown,
     articlesBySlug,
     legalBySlug,
