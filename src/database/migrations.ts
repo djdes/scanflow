@@ -2825,6 +2825,11 @@ const MIGRATIONS: Migration[] = [
         await exec.query(`ALTER TABLE users ADD COLUMN email_verified_at DATETIME NULL`);
       }
       if (!(await hasColumn(exec, 'users', 'pending_password_hash'))) {
+        // Действующие аккаунты считаем подтверждёнными: первый вход по ссылке не должен
+        // менять им ключ API (им пользуются 1С и камера). Правило — для новых.
+        await exec.query(
+          `UPDATE users SET email_verified_at = created_at WHERE email IS NOT NULL AND email_verified_at IS NULL`,
+        );
         await exec.query(`ALTER TABLE users ADD COLUMN pending_password_hash VARCHAR(255) NULL`);
       }
     },
