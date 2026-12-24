@@ -12,7 +12,7 @@
 
 - Все репозиторные методы `async` (Promise); транзакции — `await getDb().transaction(async (txn) => …)`.
 - Миграции: новый объект в `src/database/migrations.ts` (никогда не редактировать прошлые), идемпотентные (`CREATE TABLE IF NOT EXISTS`, `hasColumn`/`hasTable` guard), с `detect()`. **Перепроверить актуальный max версии командой перед началом** (на момент дизайна = 55 → новая 56).
-- Тесты с БД гейтятся `describe.runIf((process.env.DB_NAME || '').includes('test'))`; прогон: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=Xzi9M9Dt3O0V9zGSa1BdOuEOiVwu npx vitest run <path>`. Проверка типов: `npx tsc --noEmit`.
+- Тесты с БД гейтятся `describe.runIf((process.env.DB_NAME || '').includes('test'))`; прогон: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=<пароль> npx vitest run <path>`. Проверка типов: `npx tsc --noEmit`.
 - Route-тесты: `supertest` + `createServer` из `src/api/server` (см. `tests/api/auth.magicLink.test.ts`). Аутентификация — заголовок `X-API-Key` = `users.api_key`.
 - Не менять `onec_connections`, `onecConnectionRepo`, `onecExchangeRouter`, изоляцию по `owner_user_id`.
 
@@ -177,7 +177,7 @@ export const onecPairingRepo = {
 
 - [ ] **Step 5: Прогнать тест — зелёный**
 
-Run: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=Xzi9M9Dt3O0V9zGSa1BdOuEOiVwu npx vitest run tests/database/onecPairing.test.ts`
+Run: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=<пароль> npx vitest run tests/database/onecPairing.test.ts`
 Expected: 3 passed. Затем `npx tsc --noEmit` → exit 0.
 
 - [ ] **Step 6: Commit**
@@ -243,7 +243,7 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('POST /api/onec/pai
 
 - [ ] **Step 2: Прогнать — падает** (роут не существует → 404)
 
-Run: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=Xzi9M9Dt3O0V9zGSa1BdOuEOiVwu npx vitest run tests/api/onecPairing.routes.test.ts`
+Run: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=<пароль> npx vitest run tests/api/onecPairing.routes.test.ts`
 Expected: FAIL (ожидали 201, получили 404).
 
 - [ ] **Step 3: Добавить `onecUserRouter` в `onec.ts`**
@@ -357,7 +357,7 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('POST /api/onec/pai
 
 - [ ] **Step 2: Прогнать — падает** (404).
 
-Run: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=Xzi9M9Dt3O0V9zGSa1BdOuEOiVwu npx vitest run tests/api/onecPair.routes.test.ts`
+Run: `DB_HOST=127.0.0.1 DB_NAME=scanflow_test DB_USER=scanflow DB_PASSWORD=<пароль> npx vitest run tests/api/onecPair.routes.test.ts`
 Expected: FAIL.
 
 - [ ] **Step 3: Добавить `onecPairRouter` в `onec.ts`**
