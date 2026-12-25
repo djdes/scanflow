@@ -47,7 +47,7 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 |---|---|
 | ProjectsFlow | JSON-LD главной с ценами и FAQ (#28), Dependabot (#26), soft-404 → настоящий 404 у SPA (#92) |
 | OrdersFlow | og:image в PNG (#6, закрыт), цена тарифа в пререндере и JSON-LD (#11), PNG-иконки (apple-touch, favicon.ico, манифест 192/512) + `logo`/`@id` у Organization и publisher статей (#16) |
-| TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17, ждёт решения) |
+| TasksFlow | Тарифы в JSON-LD `AggregateOffer` (#12), выгода длинного срока (#15), LCP лендинга (#16), `og:image` в PNG (#17), FAQPage главной с ценой из того же `priceAnswer` (#26, ждёт решения) |
 | scanflow | Dependabot (#15), gitleaks (#8), npm audit (#6, #9) — ждут решения |
 | yesbeatru | проверка секретов в PR (#537), цена в микроразметке каталога числом (#708/#709, слиты 03.12) |
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
@@ -143,6 +143,10 @@ sitemap scanflow и OrdersFlow.
 RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходникам всех репозиториев, сеть не нужна. Пустая клетка
 там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
 не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
+«Видимое ↔ разметка» для вопросов: `head-audit.sh` теперь ругается, когда на странице есть блок «Вопросы и ответы»,
+а `FAQPage` в JSON-LD нет (так найден TasksFlow #26: FAQ на главной был, разметки — только у статей блога).
+Шире — правило «одна функция на текст»: ответ, который виден человеку и уходит в разметку или `/llms.txt`,
+собирается одной функцией, иначе цена в сниппете разъедется с ценой на странице.
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
