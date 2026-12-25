@@ -71,7 +71,8 @@ router.post('/', upload.single('file'), async (req: Request, res: Response) => {
 
   const filePath = req.file.path;
   const fileName = req.file.filename;
-  const forceEngine = typeof req.query.engine === 'string' ? req.query.engine : undefined;
+  // Выбор движка распознавания — только администратору (диагностика): для остальных параметр не действует.
+  const forceEngine = req.user?.role === 'admin' && typeof req.query.engine === 'string' ? req.query.engine : undefined;
   const uploadSource = inferUploadSource(req.query.filename as string | undefined);
   const userAgent = ((req.headers['user-agent'] as string | undefined) ?? '').slice(0, 512) || null;
   logger.info('File uploaded via API', { fileName, originalName: req.file.originalname, forceEngine });

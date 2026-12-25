@@ -2,6 +2,7 @@ import { getDb } from '../database/db';
 import { invoiceRepo } from '../database/repositories/invoiceRepo';
 import { config } from '../config';
 import { logger } from '../utils/logger';
+import { internalCallHeaders } from '../utils/internalCall';
 
 /**
  * Loopback POST на /send-sber в контексте ВЛАДЕЛЬЦА накладной — переиспользуем
@@ -38,7 +39,7 @@ export async function autoSendSberForInvoice(invoiceId: number): Promise<void> {
     const url = `http://127.0.0.1:${config.apiPort}/api/invoices/${invoiceId}/send-sber`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+      headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json', ...internalCallHeaders() },
       body: '{}',
     });
     if (res.ok) {

@@ -63,6 +63,7 @@ PROJECTSFLOW_SCANFLOW_PROJECT_ID=55d1d6c5-0f0f-4ece-9d5a-cdf419e52c85          #
 >      Это может быть фото ИЛИ PDF — `scanflow_supplier_requisites` принимает оба.
 >    - **Скачай промпт** из `prompt_url` (plain text) и примени его к документу.
 >      У каждого типа свой промпт: `/prompt` для накладных, `/prompt-supplier` для реквизитов.
+>      Токен задачи уже внутри `prompt_url`: без него промпт не отдаётся.
 >    - **POST на `callback_url`** с телом:
 >      ```json
 >      {"token":"<тот же token из задачи>","success":true,"data":<распарсенный JSON>}

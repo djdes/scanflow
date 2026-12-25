@@ -2,6 +2,7 @@ import { config } from '../config';
 import { automationRepo } from '../database/repositories/automationRepo';
 import { approvalRepo } from '../database/repositories/approvalRepo';
 import type { Invoice } from '../database/repositories/invoiceRepo';
+import { internalCallHeaders } from '../utils/internalCall';
 
 /**
  * Массовая отправка накладных в 1С / Сбер.
@@ -26,7 +27,7 @@ export interface BulkResult {
 async function loopbackPost(path: string, apiKey: string): Promise<{ status: number; json: Record<string, unknown> }> {
   const res = await fetch(`http://127.0.0.1:${config.apiPort}${path}`, {
     method: 'POST',
-    headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+    headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json', ...internalCallHeaders() },
     body: '{}',
   });
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;

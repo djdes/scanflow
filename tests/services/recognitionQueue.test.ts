@@ -143,6 +143,30 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('durable recognitio
     expect(target.processFile).not.toHaveBeenCalled();
     expect((await recognitionJobRepo.get(job.id, 1))?.state).toBe('completed');
   });
+  it('a file that keeps killing the process goes last and is abandoned after three interruptions', async () => {
+    const poison = await enqueue(1, 'poison-photo');
+    const interrupt = async () => {
+      await getDb().prepare('UPDATE recognition_worker_lease SET expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE)').run();
+      await getDb().prepare("UPDATE recognition_jobs SET lease_expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE state = 'processing'").run();
+    };
+    expect((await recognitionJobRepo.claim())?.id).toBe(poison.id);
+    await interrupt();
+    const other = await enqueue(1, 'healthy-photo');
+    // Свежее задание — раньше прерванного.
+    const next = (await recognitionJobRepo.claim())!;
+    expect(next.id).toBe(other.id);
+    await recognitionJobRepo.settle(next, { invoiceId: null });
+    for (let i = 0; i < 2; i++) {
+      expect((await recognitionJobRepo.claim())?.id).toBe(poison.id);
+      await interrupt();
+    }
+    const target = worker();
+    await runRecognitionQueuePass(target);
+    expect(target.processFile).not.toHaveBeenCalled();
+    expect((await recognitionJobRepo.get(poison.id, 1))).toMatchObject({
+      state: 'completed', interrupted_count: 3, last_error: expect.stringContaining('прерывалось'),
+    });
+  });
   it('closes a broken XML after one attempt with its reason instead of retrying forever', async () => {
     const xml = await enqueue(1, '<Файл><broken', 'xml');
     await runRecognitionQueuePass(worker(true));

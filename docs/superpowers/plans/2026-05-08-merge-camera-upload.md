@@ -904,7 +904,7 @@ npm run dev
 - [ ] **Step 4: Manual smoke в браузере http://localhost:8899**
 
 Чек-лист:
-- Login as `admin / Desdes123`.
+- Login as `admin / <ADMIN_PASSWORD>`.
 - Открыть `/#/upload` → видим: «Сфотографировать» сверху, drop-zone снизу.
 - Кликнуть «Сфотографировать» → откроется file picker (на десктопе).
 - Выбрать 1 jpg → видим item в списке, прогресс-бар бежит, потом `Накладная #N`.

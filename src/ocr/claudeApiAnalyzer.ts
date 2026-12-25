@@ -45,7 +45,8 @@ const TIMEOUT_MULTIPAGE_MS = 240_000;
  * Lean prompt for extracting ONLY the payee (получатель) requisites from a
  * document — invoice, счёт, or платёжное поручение. Used by the dispatcher
  * "Распознать реквизиты с фото" flow on the suppliers page. The dispatcher
- * Claude Code session fetches this verbatim via GET /api/dispatcher/prompt-supplier.
+ * Claude Code session fetches this verbatim via GET /api/dispatcher/prompt-supplier
+ * (URL with the task token comes in the task's prompt_url).
  */
 export function buildSupplierPrompt(): string {
   return `Ты — ассистент по распознаванию банковских реквизитов российских контрагентов.

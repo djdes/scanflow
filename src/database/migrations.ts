@@ -2811,6 +2811,41 @@ const MIGRATIONS: Migration[] = [
       if (!(await hasColumn(exec, t, 'tls_set_at'))) await exec.query(`ALTER TABLE ${t} ADD COLUMN tls_set_at DATETIME NULL`);
     },
   },
+  {
+    // Владение почтой: email_verified_at ставится, когда использована ссылка из письма
+    // (вход или восстановление). pending_password_hash — пароль из письма
+    // восстановления: вступает в силу только после перехода по ссылке.
+    version: 99,
+    name: 'users: email_verified_at и отложенный пароль восстановления',
+    detect: async (exec) =>
+      (await hasColumn(exec, 'users', 'email_verified_at'))
+      && (await hasColumn(exec, 'users', 'pending_password_hash')),
+    run: async (exec) => {
+      if (!(await hasColumn(exec, 'users', 'email_verified_at'))) {
+        await exec.query(`ALTER TABLE users ADD COLUMN email_verified_at DATETIME NULL`);
+      }
+      if (!(await hasColumn(exec, 'users', 'pending_password_hash'))) {
+        // Действующие аккаунты считаем подтверждёнными: первый вход по ссылке не должен
+        // менять им ключ API (им пользуются 1С и камера). Правило — для новых.
+        await exec.query(
+          `UPDATE users SET email_verified_at = created_at WHERE email IS NOT NULL AND email_verified_at IS NULL`,
+        );
+        await exec.query(`ALTER TABLE users ADD COLUMN pending_password_hash VARCHAR(255) NULL`);
+      }
+    },
+  },
+  {
+    // Сколько раз задание распознавания прерывалось падением процесса (аренда
+    // истекла в состоянии processing) — «ядовитый» файл не держит очередь вечно.
+    version: 100,
+    name: 'recognition_jobs.interrupted_count',
+    detect: exec => hasColumn(exec, 'recognition_jobs', 'interrupted_count'),
+    run: async exec => {
+      if (!(await hasColumn(exec, 'recognition_jobs', 'interrupted_count'))) {
+        await exec.query(`ALTER TABLE recognition_jobs ADD COLUMN interrupted_count INT NOT NULL DEFAULT 0`);
+      }
+    },
+  },
 ];
 
 export async function runMigrations(pool: Pool): Promise<void> {

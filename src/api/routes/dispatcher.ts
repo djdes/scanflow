@@ -185,28 +185,24 @@ function resolvePageFilePath(row: { file_name: string; file_path: string }, page
   return row.file_path;
 }
 
-// GET /api/dispatcher/prompt — serve the OCR system prompt as plain text.
-// When ?invoiceId=<id>&token=<token> are supplied and llm_mapper_enabled is on,
-// embeds the owner company's 1C nomenclature catalog so the dispatcher model
-// returns catalog_idx in the same pass.
+// GET /api/dispatcher/prompt?invoiceId=<id>&token=<token> — the OCR system prompt
+// as plain text, only with the per-task token (the same one as photo/result).
+// When llm_mapper_enabled is on, embeds the owner company's 1C nomenclature
+// catalog so the dispatcher model returns catalog_idx in the same pass.
 router.get('/prompt', async (req: Request, res: Response) => {
-  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
-  const invoiceIdRaw = req.query.invoiceId as string | undefined;
+  const id = parseInt(String(req.query.invoiceId ?? ''), 10);
   const token = (req.query.token as string | undefined) ?? '';
-  if (invoiceIdRaw && token) {
-    const id = parseInt(invoiceIdRaw, 10);
-    if (Number.isFinite(id)) {
-      const row = await validateDispatcherToken(id, token);
-      if (row && row.owner_user_id != null && row.owner_user_id > 0) {
-        const cfg = await invoiceRepo.getAnalyzerConfig();
-        if (cfg.llm_mapper_enabled) {
-          const items = await onecNomenclatureRepo.listItems({ ownerUserId: row.owner_user_id, excludeFolders: true });
-          if (items.length > 0) {
-            res.send(buildPrompt(items.map(c => ({ guid: c.guid, name: c.name, unit: c.unit }))));
-            return;
-          }
-        }
+  const row = Number.isFinite(id) ? await validateDispatcherToken(id, token) : null;
+  if (!row) return res.status(401).json({ error: 'unauthorized' });
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  if (row.owner_user_id != null && row.owner_user_id > 0) {
+    const cfg = await invoiceRepo.getAnalyzerConfig();
+    if (cfg.llm_mapper_enabled) {
+      const items = await onecNomenclatureRepo.listItems({ ownerUserId: row.owner_user_id, excludeFolders: true });
+      if (items.length > 0) {
+        res.send(buildPrompt(items.map(c => ({ guid: c.guid, name: c.name, unit: c.unit }))));
+        return;
       }
     }
   }
@@ -273,10 +269,15 @@ interface SupplierRequisites {
 }
 interface SupplierResultBody { token?: string; success?: boolean; data?: SupplierRequisites; error?: string; }
 
-// GET /api/dispatcher/prompt-supplier — lean payee-requisites prompt (plain text).
-router.get('/prompt-supplier', (_req: Request, res: Response) => {
-  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+// GET /api/dispatcher/prompt-supplier?jobId=&token= — lean payee-requisites prompt (plain text).
+router.get('/prompt-supplier', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
+  const id = parseInt(String(req.query.jobId ?? ''), 10);
+  const token = (req.query.token as string | undefined) ?? '';
+  if (!Number.isFinite(id) || !(await validateSupplierJobToken(id, token))) {
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.send(buildSupplierPrompt());
 });
 

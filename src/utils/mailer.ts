@@ -226,7 +226,10 @@ function renderAuthEmailHtml(opts: {
     : 'Восстановление доступа';
   const intro = opts.kind === 'welcome'
     ? 'Вы создали аккаунт. Ниже — ваши данные для входа. Откройте кабинет по кнопке — мы сразу зайдём за вас.'
-    : 'Мы получили запрос на восстановление пароля. Старый пароль больше не действует — используйте новые данные ниже.';
+    : 'Мы получили запрос на восстановление доступа. Откройте кабинет по кнопке — после этого начнёт действовать пароль ниже. Пока кнопка не нажата, ваш прежний пароль не меняется.';
+  const fallback = opts.kind === 'welcome'
+    ? 'Если она не&nbsp;работает, войдите вручную с&nbsp;этими данными на&nbsp;<a href="https://scanflow.ru" style="color:#1a6ed8;text-decoration:none;">scanflow.ru</a>.'
+    : 'Если вы не&nbsp;запрашивали восстановление, ничего делать не&nbsp;нужно.';
 
   // Inline-стили — email-клиенты типа Gmail/mail.ru вырезают <style> и не
   // поддерживают CSS-vars. Цвета — из дизайн-системы сайта (landing.css):
@@ -296,7 +299,7 @@ function renderAuthEmailHtml(opts: {
           </tr>
           <tr>
             <td style="padding:8px 32px 24px 32px;">
-              <p style="margin:0;font-family:${font};font-size:14px;line-height:20px;color:#737373;text-align:center;">Кнопка ведёт в&nbsp;ваш кабинет без ввода пароля и&nbsp;действует один раз в&nbsp;течение 24&nbsp;часов. Если она не&nbsp;работает, войдите вручную с&nbsp;этими данными на&nbsp;<a href="https://scanflow.ru" style="color:#1a6ed8;text-decoration:none;">scanflow.ru</a>.</p>
+              <p style="margin:0;font-family:${font};font-size:14px;line-height:20px;color:#737373;text-align:center;">Кнопка ведёт в&nbsp;ваш кабинет без ввода пароля и&nbsp;действует один раз в&nbsp;течение 24&nbsp;часов. ${fallback}</p>
             </td>
           </tr>
           <tr>

@@ -462,10 +462,10 @@ tests/
 2. В `.env` дописать:
    ```
    SBER_CLIENT_ID=40285
-   SBER_CLIENT_SECRET=9\oAuS<v
+   SBER_CLIENT_SECRET=<SBER_CLIENT_SECRET>
    SBER_REDIRECT_URI=https://scanflow.ru/api/sber/callback
    SBER_TLS_PFX=./certs/SBBAPI_40285_<uuid>.p12
-   SBER_TLS_PFX_PASSWORD=Desdes123
+   SBER_TLS_PFX_PASSWORD=<SBER_TLS_PFX_PASSWORD>
    SBER_CA_CERT=./certs/sber-ca.pem
    DADATA_API_KEY=<опционально, из dadata.ru>
    ```

@@ -13,7 +13,8 @@ export const ROOT_SUPERADMIN_EMAIL = 'admin@scanflow.ru';
  * - If the users table is empty, creates `admin` (bound to `admin@scanflow.ru`)
  *   with `role = 'admin'`, `is_superadmin = 1`, and `api_key = config.apiKey`.
  * - Ensures the root superadmin account `admin@scanflow.ru` exists and has
- *   `role = 'admin'` and `is_superadmin = 1`.
+ *   `role = 'admin'` and `is_superadmin = 1`. Rights are never granted by
+ *   e-mail alone: an ordinary account with that address is left as it is.
  */
 export async function seedAdminUser(): Promise<void> {
   if ((await userRepo.count()) === 0) {
@@ -58,17 +59,19 @@ export async function ensureRootSuperadmin(): Promise<void> {
     });
   }
 
-  // 2. Ensure `admin@scanflow.ru` exists and is a root superadmin.
+  // 2. Ensure `admin@scanflow.ru` exists and is a root superadmin. The root
+  // account is recognised by its username (public registration cannot create
+  // one with '@') or by being a superadmin already.
   const byEmail = await userRepo.findByEmail(ROOT_SUPERADMIN_EMAIL);
   const byUsername = await userRepo.findByUsername(ROOT_SUPERADMIN_EMAIL);
-  const existingRoot = byEmail ?? byUsername;
+  const existingRoot = byUsername ?? (byEmail?.is_superadmin ? byEmail : undefined);
 
   if (existingRoot) {
     const patch: Parameters<typeof userRepo.updateUser>[1] = {};
     if (existingRoot.role !== 'admin') patch.role = 'admin';
     if (!existingRoot.is_superadmin) patch.is_superadmin = true;
     if (existingRoot.is_blocked) patch.is_blocked = false;
-    if (!existingRoot.email) patch.email = ROOT_SUPERADMIN_EMAIL;
+    if (!existingRoot.email && !byEmail) patch.email = ROOT_SUPERADMIN_EMAIL;
     if (!existingRoot.api_key) patch.api_key = randomBytes(24).toString('hex');
     if (Object.keys(patch).length > 0) {
       await userRepo.updateUser(existingRoot.id, patch);
@@ -80,8 +83,14 @@ export async function ensureRootSuperadmin(): Promise<void> {
     return;
   }
 
-  // If primary `admin` has no email yet, bind `admin@scanflow.ru` to it.
-  if (primaryAdmin && !primaryAdmin.email) {
+  if (byEmail) {
+    logger.warn('An ordinary account uses the root superadmin e-mail; no rights granted by e-mail', {
+      id: byEmail.id,
+      username: byEmail.username,
+    });
+    if (primaryAdmin) return;
+  } else if (primaryAdmin && !primaryAdmin.email) {
+    // If primary `admin` has no email yet, bind `admin@scanflow.ru` to it.
     await userRepo.updateUser(primaryAdmin.id, {
       email: ROOT_SUPERADMIN_EMAIL,
       role: 'admin',
@@ -96,7 +105,7 @@ export async function ensureRootSuperadmin(): Promise<void> {
   const apiKey = randomBytes(24).toString('hex');
   const id = await userRepo.create({
     username: ROOT_SUPERADMIN_EMAIL,
-    email: ROOT_SUPERADMIN_EMAIL,
+    email: byEmail ? null : ROOT_SUPERADMIN_EMAIL,
     password_hash: hashPassword(password),
     api_key: apiKey,
     role: 'admin',

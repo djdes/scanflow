@@ -185,6 +185,24 @@ describe('Superadmin account, impersonation, access and tariffs', () => {
     expect(rootUser?.tariff_plan).toBe('unlimited');
   });
 
+  it('never grants superadmin rights just because an account uses the root e-mail', async () => {
+    await userRepo.create({
+      username: 'admin', email: 'owner@company.ru', password_hash: hashPassword('secret123'),
+      api_key: 'admin-root-key', role: 'admin', is_superadmin: true,
+    });
+    const squatterId = await userRepo.create({
+      username: 'someone', email: ROOT_SUPERADMIN_EMAIL, password_hash: hashPassword('secret123'),
+      api_key: 'someone-key', role: 'user',
+    });
+
+    await ensureRootSuperadmin();
+
+    const squatter = await userRepo.findById(squatterId);
+    expect(squatter?.role).toBe('user');
+    expect(Boolean(squatter?.is_superadmin)).toBe(false);
+    expect(memUsers).toHaveLength(2);
+  });
+
   it('allows logging in by email (admin@scanflow.ru) or username, and rejects blocked users', async () => {
     const id = await userRepo.create({
       username: 'admin2',

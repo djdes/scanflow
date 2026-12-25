@@ -1775,7 +1775,7 @@ const Invoices = {
       slot.innerHTML = `<span class="muted">Варианты для выбора:</span> ` + list.map(c => `
         <button type="button" class="nom-cand${c.conflict ? ' nom-cand-conflict' : ''}"
           title="${App.esc(c.conflict ? 'Не совпадает: ' + c.conflict : 'Сходство названий в поиске: ' + Math.round(c.confidence * 100) + '%. Нажмите, чтобы выбрать позицию 1С для строки.')}"
-          onclick="Invoices.pickCandidate(${invoiceId}, ${itemId}, '${App.esc(c.guid)}')">${App.esc(c.name)}${c.unit ? ` <span class="muted">(${App.esc(c.unit)})</span>` : ''}</button>`).join(' ');
+          data-guid="${App.esc(c.guid)}" onclick="Invoices.pickCandidate(${invoiceId}, ${itemId}, this.dataset.guid)">${App.esc(c.name)}${c.unit ? ` <span class="muted">(${App.esc(c.unit)})</span>` : ''}</button>`).join(' ');
     }
   },
 

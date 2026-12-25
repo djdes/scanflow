@@ -26,6 +26,10 @@ export interface PdfPages {
 
 export const PDF_MAX_PAGES = 10;
 const DEFAULT_DPI = 200;
+// Размер листа берётся из самого PDF: без ограничения страница «метр на метр» заняла бы
+// гигабайты памяти. A3 на 200 dpi — 7,7 Мп, так что обычные документы не уменьшаются.
+export const PDF_MAX_PAGE_PIXELS = 16_000_000;
+export const PDF_MAX_PAGE_SIDE = 6000;
 
 export function isPdfPath(filePath: string): boolean {
   return path.extname(filePath).toLowerCase() === '.pdf';
@@ -118,7 +122,14 @@ export async function pdfToImages(pdfPath: string, opts: { maxPages?: number; dp
     const stamp = `${Date.now()}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
     for (let n = 1; n <= count; n++) {
       const page = await doc.getPage(n);
-      const viewport = page.getViewport({ scale });
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({
+        scale: Math.min(
+          scale,
+          Math.sqrt(PDF_MAX_PAGE_PIXELS / (base.width * base.height)),
+          PDF_MAX_PAGE_SIDE / Math.max(base.width, base.height),
+        ),
+      });
       const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#ffffff';

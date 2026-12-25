@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isValidInn } from '../../src/utils/inn';
+import { isValidInn, normalizeInn } from '../../src/utils/inn';
 
 describe('isValidInn — контрольная сумма ИНН', () => {
   it('10-значные настоящие ИНН проходят', () => {
@@ -31,5 +31,19 @@ describe('isValidInn — контрольная сумма ИНН', () => {
 
   it('пробелы по краям не мешают', () => {
     expect(isValidInn(' 7724357632 ')).toBe(true);
+  });
+});
+
+describe('normalizeInn — в поле ИНН только цифры', () => {
+  it('10 и 12 цифр, «ИНН» и «ИНН/КПП»', () => {
+    expect(normalizeInn('7724357632')).toBe('7724357632');
+    expect(normalizeInn(' 940504 779259 ')).toBe('940504779259');
+    expect(normalizeInn('ИНН: 7724357632/772401001')).toBe('7724357632');
+  });
+
+  it('всё остальное — null', () => {
+    for (const bad of ["');alert(1);//", '7724357632<img src=x>', '12345', 'abcdefghij', '', null, undefined]) {
+      expect(normalizeInn(bad)).toBeNull();
+    }
   });
 });

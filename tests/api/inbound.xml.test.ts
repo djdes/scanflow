@@ -87,6 +87,14 @@ describe('POST /api/inbound/public/email/:userId — XML-вложения', () =
     }), 'ON_NSCHFDOPPR_2BE_20260929.xml');
   });
 
+  it('без токена тело не разбирается: даже превышение числа файлов получает 404', async () => {
+    let req = request(app()).post('/api/inbound/public/email/5');
+    for (let i = 0; i < 11; i++) req = req.attach('files', Buffer.from('x'), `scan${i}.jpg`);
+    const res = await req;
+    expect(res.status).toBe(404);
+    expect(enqueueRecognitionFile).not.toHaveBeenCalled();
+  });
+
   it('неверный токен — 404, файл не принимается', async () => {
     const res = await request(app()).post('/api/inbound/public/email/5')
       .set('X-Inbound-Token', 'wrong')

@@ -741,7 +741,7 @@ const Upload = {
       if (!h || h.status !== 'processing') return; // юзер удалил/что-то ещё
       try {
         const res = await fetch(App.baseUrl + '/invoices?file_name=' + encodeURIComponent(serverFileName), {
-          headers: { 'X-API-Key': App.apiKey },
+          headers: { 'X-API-Key': App.apiKey, ...window.UiGuard?.headers() },
         });
         if (res.ok) {
           const json = await res.json();
@@ -808,7 +808,7 @@ const Upload = {
   // dropped the photo, not just in TG/email.
   async _checkElevatedPrices(idx, invoiceId) {
     const res = await fetch(App.baseUrl + '/invoices/' + invoiceId, {
-      headers: { 'X-API-Key': App.apiKey },
+      headers: { 'X-API-Key': App.apiKey, ...window.UiGuard?.headers() },
     });
     if (!res.ok) return;
     const body = await res.json();

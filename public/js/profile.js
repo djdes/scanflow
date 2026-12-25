@@ -143,10 +143,10 @@
       box.innerHTML = ids.map(id => `
         <span class="chip" data-id="${App.esc(id)}">
           <button type="button" class="chip-label" title="Изменить"
-                  onclick="Profile.editChatId('${App.esc(id)}')">${App.esc(id)}</button>
+                  data-id="${App.esc(id)}" onclick="Profile.editChatId(this.dataset.id)">${App.esc(id)}</button>
           <button type="button" class="chip-remove" title="Удалить"
                   aria-label="Удалить чат ${App.esc(id)}"
-                  onclick="Profile.removeChatId('${App.esc(id)}')">✕</button>
+                  data-id="${App.esc(id)}" onclick="Profile.removeChatId(this.dataset.id)">✕</button>
         </span>`).join('');
     },
 

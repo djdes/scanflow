@@ -34,6 +34,7 @@ import sberRouter, { sberCallbackRouter } from './routes/sber';
 import suppliersRouter from './routes/suppliers';
 import integrationsRouter from './routes/integrations';
 import usersRouter from './routes/users';
+import securityRouter from './routes/security';
 import operationsRouter from './routes/operations';
 import goldenRouter from './routes/golden';
 import learningRouter from './routes/learning';
@@ -288,6 +289,8 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
   const billingCallbackLimiter = rateLimit({ windowMs: 60_000, max: 30, standardHeaders: true, legacyHeaders: false });
   app.use('/api/payments/robokassa', billingCallbackLimiter, robokassaCallbackRouter);
 
+  // Подтверждение по коду (защита от копирования) и скрытая ссылка-ловушка.
+  app.use('/api/security', securityRouter);
   app.use('/api/invoices', apiKeyAuth, invoicesRouter);
   app.use('/api/mappings', apiKeyAuth, mappingsRouter);
   app.use('/api/upload', apiKeyAuth, uploadLimiter, uploadRouter);

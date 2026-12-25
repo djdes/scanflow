@@ -22,8 +22,13 @@ const App = {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(body);
     }
-    let res;
-    try { res = await fetch(this.baseUrl + path, { ...options, headers, body }); } catch { throw this.networkError(); }
+    const send = async () => {
+      try { return await fetch(this.baseUrl + path, { ...options, headers: { ...headers, ...window.UiGuard?.headers() }, body }); }
+      catch { throw this.networkError(); }
+    };
+    let res = await send();
+    // Сервер просит код из письма (защита от копирования) — после ввода повторяем запрос.
+    if (await window.UiGuard?.passCheck(res, { apiKey: this.apiKey, onLogout: () => Mobile.logout() })) res = await send();
     // 401 — ключ больше не действует; 403 «приостановлен» — аккаунт заблокирован
     // (auth.ts). В обоих случаях работать дальше нельзя — на экран входа.
     let signOut = res.status === 401 ? 'Войдите ещё раз.' : null;
@@ -148,7 +153,7 @@ const Mobile = {
     if (state && typeof state.m === 'number') this.depth = state.m;
     else history.replaceState({ m: 0 }, '');
     this.renderOnline();
-    if (App.apiKey) { this.startUploads(); this.syncPush(); }
+    if (App.apiKey) { this.startUploads(); this.syncPush(); window.UiGuard?.armTrap(App.apiKey); }
     this.route();
   },
 
@@ -381,6 +386,7 @@ const Mobile = {
       Upload.retryPending();
       RecognitionQueue.refresh();
       this.syncPush();
+      window.UiGuard?.armTrap(App.apiKey);
       this.route();
     } catch (err) {
       error.textContent = navigator.onLine ? err.message : 'Нет интернета.';
@@ -394,7 +400,7 @@ const Mobile = {
 
   signedOut(message) {
     App.apiKey = '';
-    ['apiKey', 'adminRole', 'superadminSession'].forEach(k => localStorage.removeItem(k));
+    ['apiKey', 'adminRole', 'superadminSession', 'impersonationProof'].forEach(k => localStorage.removeItem(k));
     // Данные прежнего входа не должны мелькнуть у следующего.
     clearTimeout(this.pollTimer);
     this.revokePhotos();
@@ -425,7 +431,7 @@ const Mobile = {
     try { await ShareInbox.clear(); } catch { /* присланных файлов нет */ }
     // Уведомления этого входа телефону больше не нужны (общий телефон).
     await this.dropPush(true);
-    ['apiKey', 'adminRole', 'superadminSession'].forEach(k => localStorage.removeItem(k));
+    ['apiKey', 'adminRole', 'superadminSession', 'impersonationProof'].forEach(k => localStorage.removeItem(k));
     location.replace('/m/');
   },
 

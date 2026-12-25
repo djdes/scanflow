@@ -13,6 +13,7 @@ import { attachNewItems, indexPendingRequests, type NewItemPayload } from '../..
 import { newItemRequestRepo } from './newItemRequestRepo';
 import { logger } from '../../utils/logger';
 import { incompleteInvoiceSql } from '../../ocr/invoiceCompleteness';
+import { normalizeInn } from '../../utils/inn';
 import { MAG_OWNER } from '../../mapping/purchaseCatalog';
 import { magPurchaseIssues, magPurchaseReview } from '../../services/magPurchaseReview';
 
@@ -407,7 +408,7 @@ export const invoiceRepo = {
         invoice_date: data.invoice_date ?? null,
         supplier: data.supplier ?? null,
         invoice_type: data.invoice_type ?? null,
-        supplier_inn: data.supplier_inn ?? null,
+        supplier_inn: normalizeInn(data.supplier_inn),
         supplier_kpp: data.supplier_kpp ?? null,
         supplier_bik: data.supplier_bik ?? null,
         supplier_account: data.supplier_account ?? null,
@@ -836,12 +837,14 @@ export const invoiceRepo = {
   async updateInvoiceData(id: number, data: Partial<CreateInvoiceData>): Promise<void> {
     const fields: string[] = [];
     const values: Record<string, unknown> = { id };
+    // Пустое значение очищает ИНН; нераспознанное «не ИНН» прежний не затирает.
+    const supplierInn = data.supplier_inn ? normalizeInn(data.supplier_inn) ?? undefined : data.supplier_inn;
 
     if (data.invoice_number !== undefined) { fields.push('invoice_number = :invoice_number'); values.invoice_number = data.invoice_number; }
     if (data.invoice_date !== undefined) { fields.push('invoice_date = :invoice_date'); values.invoice_date = data.invoice_date; }
     if (data.supplier !== undefined) { fields.push('supplier = :supplier'); values.supplier = data.supplier; }
     if (data.invoice_type !== undefined) { fields.push('invoice_type = :invoice_type'); values.invoice_type = data.invoice_type; }
-    if (data.supplier_inn !== undefined) {
+    if (supplierInn !== undefined) {
       // supplier_match описывает, откуда взят ТЕКУЩИЙ supplier_inn. Новый ИНН
       // (перераспознавание, ручная правка) делает привязку недействительной.
       // Сбросы стоят ДО присваивания supplier_inn: MySQL вычисляет SET слева
@@ -853,7 +856,7 @@ export const invoiceRepo = {
         'supplier_name_ocr = IF(supplier_inn <=> :supplier_inn, supplier_name_ocr, NULL)',
         'supplier_inn = :supplier_inn',
       );
-      values.supplier_inn = data.supplier_inn;
+      values.supplier_inn = supplierInn;
     }
     if (data.supplier_kpp !== undefined) { fields.push('supplier_kpp = :supplier_kpp'); values.supplier_kpp = data.supplier_kpp; }
     if (data.supplier_bik !== undefined) { fields.push('supplier_bik = :supplier_bik'); values.supplier_bik = data.supplier_bik; }

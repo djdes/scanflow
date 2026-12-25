@@ -1,0 +1,60 @@
+/* Окно «Подтвердите, что это вы» (public/js/ui-guard.js): кабинет и /m/.
+   Цвета — переменные страницы: мобильной (--m-*), затем кабинета. */
+.ui-guard {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  margin: auto;
+  padding: 24px 20px;
+  border: 1px solid var(--m-line, var(--border, #e9e9e7));
+  border-radius: 14px;
+  background: var(--m-card, var(--card, #fff));
+  color: var(--m-text, var(--text, #37352f));
+  font-family: var(--m-font, var(--font, system-ui, sans-serif));
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.25);
+}
+.ui-guard::backdrop { background: rgb(20 20 20 / 60%); }
+.ui-guard form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; }
+.ui-guard h2 { margin: 0; font-size: 1.3125rem; font-weight: 600; }
+.ui-guard p { margin: 0; font-size: 1rem; line-height: 1.45; overflow-wrap: anywhere; }
+.ui-guard-code {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 1px solid var(--m-line, var(--border, #d9d9d6));
+  border-radius: 10px;
+  background: var(--m-bg, var(--bg, #f7f6f3));
+  color: inherit;
+  font-family: inherit;
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+.ui-guard .ui-guard-error { color: var(--m-red, var(--error, #d44c47)); font-size: 0.9375rem; }
+.ui-guard-submit {
+  min-height: 52px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--m-primary, var(--primary, #2383e2));
+  color: #fff;
+  font: inherit;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ui-guard-link {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--m-muted, var(--text-secondary, #65645f));
+  font: inherit;
+  font-size: 1rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ui-guard-link:disabled, .ui-guard-submit:disabled { opacity: 0.55; cursor: default; }
+.ui-guard-link:disabled { text-decoration: none; }
+.ui-guard :is(input, button):focus-visible { outline: 2px solid var(--m-focus, var(--primary, #2383e2)); outline-offset: 2px; }
