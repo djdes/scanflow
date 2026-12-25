@@ -6,18 +6,19 @@
  */
 
 export const WINDOW_MS = 10 * 60 * 1000;
-export const BURST_MS = 60 * 1000;
+export const BURST_MS = 30 * 1000;
 export const CHALLENGE_SCORE = 70;
 
 /**
- * ScanFlow has 16 sections for an ordinary user (see SECTION_GROUP). HIGH means
+ * ScanFlow has 15 sections for an ordinary user (see SECTION_GROUP). HIGH means
  * «almost the whole product», MID — «more than half». Breadth alone (45) never
  * reaches the challenge score.
  */
 export const BREADTH_HIGH = 14;
 export const BREADTH_MID = 9;
 export const BURST_SECTIONS = 8;
-export const NO_HUMAN_MIN_SECTIONS = 8;
+/** A browser restoring several cabinet tabs at once can open 9 sections before any input. */
+export const NO_HUMAN_MIN_SECTIONS = 10;
 export const NO_SIGNALS_REQUESTS = 60;
 
 /** API mounts that are widgets or helpers of one screen rather than sections of their own. */
@@ -34,6 +35,7 @@ const SECTION_GROUP: Record<string, string> = {
   push: 'profile',
   auth: 'profile',
   'product-assistant': 'profile',
+  onec: 'profile', // for ordinary users: the 1C pairing widget of the profile page
 };
 
 /** `/api/invoices/12/photos/1.jpg` → `invoices`; non-API paths → null. */
@@ -44,16 +46,21 @@ export function sectionOf(path: string): string | null {
   return SECTION_GROUP[mount] ?? mount;
 }
 
-const AUTOMATION_UA = new RegExp([
+/** Browser automation and AI agents: the name counts on any request. */
+const AGENT_UA = new RegExp([
   'HeadlessChrome', 'Playwright', 'Puppeteer', 'Selenium', 'PhantomJS',
-  'python-requests', 'python-urllib', 'aiohttp', 'httpx', 'curl/', 'Wget',
-  'Go-http-client', 'node-fetch', 'undici', 'axios/', 'Scrapy', 'libwww',
   'GPTBot', 'ClaudeBot', 'Claude-User', 'anthropic-ai', 'ChatGPT-User',
   'OAI-SearchBot', 'PerplexityBot', 'CCBot', 'Bytespider',
 ].join('|'), 'i');
 
-export function isAutomationUa(userAgent: string): boolean {
-  return AUTOMATION_UA.test(userAgent);
+/** HTTP libraries are ordinary for integrations with an account key: the name counts on browser-like requests only. */
+const LIBRARY_UA = new RegExp([
+  'curl/', 'Wget', 'python-', 'aiohttp', 'httpx', '^node\\b', 'node-fetch', 'undici',
+  'axios/', 'Go-http-client', 'Scrapy', 'libwww',
+].join('|'), 'i');
+
+export function isAutomationUa(userAgent: string, browserLike: boolean): boolean {
+  return AGENT_UA.test(userAgent) || (browserLike && LIBRARY_UA.test(userAgent));
 }
 
 /** Header the web app adds to its API calls: navigator.webdriver and the number of real input events. */
@@ -77,6 +84,8 @@ export interface Signals {
   burstSections: number;
   requests: number;
   headerSeen: boolean;
+  /** At least one request looked like a browser's (guard.ts). */
+  browserSeen: boolean;
   humanEvents: number;
 }
 
@@ -98,12 +107,15 @@ export function scoreSignals(signals: Signals, cleared: boolean): Score {
   if (signals.automationUa) add('automationUa', 70);
   if (signals.webdriver) add('webdriver', 70);
   if (signals.headerSeen && signals.sections >= NO_HUMAN_MIN_SECTIONS
-    && signals.humanEvents < 2 * signals.sections) add('noHuman', 40);
+    && signals.humanEvents < 2 * signals.sections) add('noHuman', 35);
   if (!cleared) {
     if (signals.sections >= BREADTH_HIGH) add('breadthHigh', 45);
     else if (signals.sections >= BREADTH_MID) add('breadthMid', 25);
     if (signals.burstSections >= BURST_SECTIONS) add('burst', 30);
-    if (!signals.headerSeen && signals.requests >= NO_SIGNALS_REQUESTS) add('noClientSignals', 30);
+    // A browser without the header is an older copy of the web app still open in a tab.
+    if (!signals.headerSeen && !signals.browserSeen && signals.requests >= NO_SIGNALS_REQUESTS) {
+      add('noClientSignals', 30);
+    }
   }
   return { score, reasons };
 }

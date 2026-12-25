@@ -40,6 +40,10 @@ const EMAIL_CHANGE_RESETS = [
   'magic_token = IF(email <=> ?, magic_token, NULL)',
 ];
 
+/** Миграция, добавившая подтверждение почты. Аккаунты, созданные до неё, ключ API не меняют:
+ *  он уже может быть прописан в 1С, загрузчике или на других устройствах. */
+const EMAIL_CONFIRMATION_MIGRATION = 99;
+
 export interface AdminUserListItem {
   id: number;
   username: string;
@@ -285,10 +289,11 @@ export const userRepo = {
 
   /**
    * Вход по ссылке из письма — доказательство владения почтой. При первом таком
-   * доказательстве ключ API заменяется (кроме администраторов: их ключом
-   * пользуются интеграции), а подписки уведомлений удаляются — сеансы, открытые
-   * до подтверждения кем-то другим, перестают работать. Отложенный пароль из
-   * письма восстановления вступает в силу здесь же.
+   * доказательстве ключ API заменяется, а подписки уведомлений удаляются —
+   * сеансы, открытые до подтверждения кем-то другим, перестают работать. Ключ не
+   * меняется у администраторов (им пользуются интеграции) и у аккаунтов,
+   * созданных до миграции 99. Отложенный пароль из письма восстановления
+   * вступает в силу здесь же.
    */
   async consumeMagicToken(token: string): Promise<User | undefined> {
     return getDb().transaction(async (txn) => {
@@ -302,7 +307,12 @@ export const userRepo = {
       if (!user) return undefined;
 
       const isAdmin = user.role === 'admin' || Boolean(user.is_superadmin);
-      const rotate = !user.email_verified_at && !isAdmin;
+      const predatesConfirmation = await txn.prepare(
+        `SELECT 1 FROM users u
+           JOIN migration_history m ON m.version = ?
+          WHERE u.id = ? AND u.created_at < m.applied_at`
+      ).get(EMAIL_CONFIRMATION_MIGRATION, user.id);
+      const rotate = !user.email_verified_at && !isAdmin && !predatesConfirmation;
       const apiKey = rotate ? generateApiKey() : user.api_key;
       const dropPhoneLogin = rotate || Boolean(user.pending_password_hash);
 

@@ -15,6 +15,7 @@ interface Bucket {
 export interface RecordedRequest {
   section: string | null;
   automationUa: boolean;
+  browserLike: boolean;
   signals: UiSignals | null;
 }
 
@@ -24,6 +25,7 @@ export class ActivityWindow {
   private buckets: Bucket[] = [];
   private webdriverAt = 0;
   private automationAt = 0;
+  private browserAt = 0;
   private trapAt = 0;
 
   record(now: number, request: RecordedRequest): void {
@@ -41,6 +43,7 @@ export class ActivityWindow {
       if (request.signals.webdriver) this.webdriverAt = now;
     }
     if (request.automationUa) this.automationAt = now;
+    if (request.browserLike) this.browserAt = now;
     if (request.section) this.sections.set(request.section, now);
   }
 
@@ -54,6 +57,7 @@ export class ActivityWindow {
     this.buckets = [];
     this.webdriverAt = 0;
     this.automationAt = 0;
+    this.browserAt = 0;
     this.trapAt = 0;
   }
 
@@ -78,6 +82,7 @@ export class ActivityWindow {
       burstSections,
       requests,
       headerSeen: withSignals > 0,
+      browserSeen: this.browserAt > since,
       humanEvents,
     };
   }

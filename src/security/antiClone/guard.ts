@@ -1,5 +1,5 @@
 /**
- * Anti-clone guard: watches ordinary users' browser sessions for signs of
+ * Anti-clone guard: watches the API traffic of ordinary accounts for signs of
  * automated crawling of the product and, only then, asks to confirm the session
  * with a code sent to the account e-mail. Runs inside apiKeyAuth.
  *
@@ -63,8 +63,13 @@ function userAgent(req: Request): string {
   return String(req.headers['user-agent'] ?? '');
 }
 
+/** For scoring: browsers send Sec-Fetch-Site or the web app's header; Sec-Fetch-Mode alone is not enough. */
+function isBrowserRequest(req: Request): boolean {
+  return Boolean(req.headers['sec-fetch-site'] || req.headers['x-ui-signals']);
+}
+
 function looksLikeBrowser(req: Request): boolean {
-  return Boolean(req.headers['sec-fetch-mode'] || req.headers['sec-fetch-site'] || req.headers['x-ui-signals']);
+  return Boolean(req.headers['sec-fetch-mode']) || isBrowserRequest(req);
 }
 
 /** Calls of 1C, camera uploaders and the session basics: never counted, never challenged. */
@@ -127,8 +132,11 @@ async function evaluate(req: Request, res: Response, user: GuardedUser, mode: An
   const now = Date.now();
   const state = accounts.get(user.id, now);
   const signals = parseUiSignals(req.headers['x-ui-signals']);
-  const automation = isAutomationUa(userAgent(req));
-  state.window.record(now, { section: sectionOf(requestPath(req)), automationUa: automation, signals });
+  const browserLike = isBrowserRequest(req);
+  const automation = isAutomationUa(userAgent(req), browserLike);
+  state.window.record(now, {
+    section: sectionOf(requestPath(req)), automationUa: automation, browserLike, signals,
+  });
 
   if (state.challenge && state.challenge.until <= now) {
     state.challenge = null;

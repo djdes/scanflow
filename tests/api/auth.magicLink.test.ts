@@ -98,6 +98,36 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('magic-link HTTP ex
     expect(verifyPassword('oldpass123', await stored())).toBe(false);
   });
 
+  it('an account created before e-mail confirmation keeps its key and subscriptions', async () => {
+    const userId = await insertUser('veteran', null);
+    await getDb().prepare(
+      `UPDATE users u JOIN migration_history m ON m.version = 99
+          SET u.created_at = m.applied_at - INTERVAL 1 DAY WHERE u.id = ?`,
+    ).run(userId);
+    await getDb().prepare(
+      `INSERT INTO push_subscriptions (owner_user_id, endpoint_hash, endpoint, p256dh, auth)
+       VALUES (?, SHA2(UUID(), 256), 'https://push.example.test/veteran', 'p', 'a')`,
+    ).run(userId);
+    const subscriptions = () => getDb()
+      .prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner_user_id = ?').get<{ n: number }>(userId);
+    const before = Number((await subscriptions())!.n);
+
+    // Adds an address later and recovers access with the e-mailed link.
+    expect((await request(app).patch('/api/profile').set('X-API-Key', 'veteran-key')
+      .send({ email: 'veteran@example.test' })).status).toBe(200);
+    expect((await request(app).post('/api/auth/recover').send({ email: 'veteran@example.test' })).status).toBe(200);
+    const mail = vi.mocked(sendAuthEmail).mock.calls.at(-1)![0];
+    const res = await request(app).post(`/magic/${mail.magicUrl.split('/magic/')[1]}/consume`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.apiKey).toBe('veteran-key');
+    expect((await request(app).get('/api/profile').set('X-API-Key', 'veteran-key')).status).toBe(200);
+    expect(Number((await subscriptions())!.n)).toBe(before);
+    const row = (await userRepo.findById(userId))!;
+    expect(row.email_verified_at).toBeTruthy();
+    expect(verifyPassword(mail.password, row.password_hash)).toBe(true);
+  });
+
   it('refuses to take an e-mail that belongs to another account', async () => {
     await insertUser('owner', 'owner@example.test');
     await insertUser('other', null);
