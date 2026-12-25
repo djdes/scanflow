@@ -1472,6 +1472,16 @@ details[open] summary { margin-bottom: 12px; }
 .toast-info { border-left: 4px solid var(--primary); }
 .toast-warn { border-left: 4px solid var(--warning); }
 
+/* Телефон: уведомление во всю ширину с отступами. Было right: 24px при ширине до 380px —
+   на 390 px левый край с цветной полосой уходил за экран, а снизу оно ложилось поверх
+   плашки «Приложение для телефона» (app-nudge.js) — теперь стоит над ней. */
+@media (max-width: 640px) {
+  #notifications { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  body:has(.app-nudge) #notifications { bottom: calc(20px + var(--app-nudge-space, 72px) + env(safe-area-inset-bottom)); }
+  body.has-bulk-bar #notifications { bottom: var(--bulk-bar-space, 96px); }
+  .toast { max-width: none; }
+}
+
 @keyframes toastIn {
   from { transform: translateX(100%) scale(0.95); opacity: 0; }
   to { transform: translateX(0) scale(1); opacity: 1; }
