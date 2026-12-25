@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { siteConfig, injectSiteConfig, applyHeroVariants } from '../../src/seo/siteConfig';
+import { siteConfig, injectSiteConfig, applyHeroVariants, SPECULATION_RULES } from '../../src/seo/siteConfig';
 
 vi.mock('../../src/database/db', () => ({ getDb: () => ({ prepare: () => ({ get: () => 1 }) }) }));
 vi.mock('../../src/watcher/fileWatcher', () => ({ FileWatcher: class {} }));
@@ -27,11 +27,36 @@ describe('siteConfig', () => {
     expect(siteConfig(env({ YANDEX_METRIKA_ID: '42', SITE_HERO_AB: '0' }))).toEqual({ metrika: 42 });
   });
 
-  it('replaces the mark with a script or with nothing', () => {
+  it('replaces the mark with the config script (only with a counter) and the prefetch rules', () => {
     const html = '<head><!--SITE-CONFIG--></head>';
-    expect(injectSiteConfig(html, {})).toBe('<head></head>');
+    const rules = `<script type="speculationrules">${SPECULATION_RULES}</script>`;
+    expect(injectSiteConfig(html, {})).toBe(`<head>${rules}</head>`);
     expect(injectSiteConfig(html, { metrika: 42, heroAb: true }))
-      .toBe('<head><script>window.SF_SITE={"metrika":42,"heroAb":true};</script></head>');
+      .toBe(`<head><script>window.SF_SITE={"metrika":42,"heroAb":true};</script>${rules}</head>`);
+  });
+});
+
+describe('speculation rules', () => {
+  const rules = JSON.parse(SPECULATION_RULES);
+
+  it('only prefetches (never prerenders: Metrika must not count a visit that did not happen)', () => {
+    expect(Object.keys(rules)).toEqual(['prefetch']);
+    expect(rules.prefetch[0].eagerness).toBe('moderate');
+  });
+
+  it('keeps the cabinet, the app, API, downloads and one-time login links out', () => {
+    const excluded: string[] = rules.prefetch[0].where.and[1].not.href_matches;
+    for (const p of ['/app*', '/m', '/m/*', '/api/*', '/downloads/*', '/magic/*']) {
+      expect(excluded).toContain(p);
+    }
+  });
+
+  it('has no catch-all query pattern (Chrome reads "/*\\?*" as "any URL" and prefetches nothing)', () => {
+    expect(SPECULATION_RULES).not.toContain('?');
+  });
+
+  it('cannot close its own <script> tag', () => {
+    expect(SPECULATION_RULES).not.toMatch(/<\/?script/i);
   });
 });
 

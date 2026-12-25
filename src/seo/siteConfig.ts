@@ -3,7 +3,8 @@
  * счётчика Яндекс Метрики и флаг A/B-проверки заголовка главной.
  *
  * Сервер подставляет их в метку <!--SITE-CONFIG--> в <head> главной, блога и
- * правовых документов как window.SF_SITE. Нет номера счётчика — нет ни
+ * правовых документов как window.SF_SITE (там же — правила предзагрузки
+ * ссылок SPECULATION_RULES, они не зависят от настроек). Нет номера счётчика — нет ни
  * сообщения о cookie, ни счётчика, ни A/B (без счётчика проверять нечем).
  * Счётчик грузится только после согласия посетителя (public/js/landing.js).
  */
@@ -22,10 +23,35 @@ export function siteConfig(env: NodeJS.ProcessEnv = process.env): SiteConfig {
 
 const MARK = '<!--SITE-CONFIG-->';
 
+/**
+ * Speculation Rules: браузер заранее скачивает публичную страницу, на ссылку
+ * которой навели курсор (на телефоне — начали нажимать), и переход открывается
+ * без ожидания сети. Только `prefetch`, не `prerender`: скачивается один HTML,
+ * скрипты страницы не исполняются — счётчик Метрики не засчитает визит, на
+ * который посетитель так и не перешёл. Кабинет, /m/, API, загрузки, магические
+ * ссылки входа (одноразовые) не трогаем. Шаблон «адрес с параметрами»
+ * (`/*\\?*`) сюда НЕ добавлять: Chrome разбирает его как «любой путь + любой
+ * (в том числе пустой) query», и под исключение попадают все ссылки — проверено
+ * через CDP Preload, 0 кандидатов. Браузер без поддержки скрипт с этим типом
+ * просто пропускает.
+ */
+export const SPECULATION_RULES = JSON.stringify({
+  prefetch: [{
+    where: {
+      and: [
+        { href_matches: '/*' },
+        { not: { href_matches: ['/app*', '/m', '/m/*', '/api/*', '/downloads/*', '/magic/*', '/camera*'] } },
+      ],
+    },
+    eagerness: 'moderate',
+  }],
+});
+
 /** В скрипт попадают только число и булево — экранировать нечего. */
 export function injectSiteConfig(html: string, cfg: SiteConfig = siteConfig()): string {
-  const script = cfg.metrika ? `<script>window.SF_SITE=${JSON.stringify(cfg)};</script>` : '';
-  return html.split(MARK).join(script);
+  const site = cfg.metrika ? `<script>window.SF_SITE=${JSON.stringify(cfg)};</script>` : '';
+  const rules = `<script type="speculationrules">${SPECULATION_RULES}</script>`;
+  return html.split(MARK).join(site + rules);
 }
 
 /**

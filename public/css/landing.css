@@ -4610,3 +4610,17 @@ body.login-open { overflow: hidden; }
   .tagline__word { transition-duration: 1ms; }
   .viz-prices__line { transition: none; }
 }
+
+/* ========== Переход между страницами сайта ==========
+   Главная, блог и правовые документы — отдельные HTML-страницы. Браузеры с
+   поддержкой (Chrome/Edge 126+, Safari 18.2+) плавно сменяют страницу вместо
+   белой вспышки, а шапка остаётся на месте. Остальные переходят как раньше.
+   Ссылки заранее скачиваются по правилам Speculation Rules (src/seo/siteConfig.ts). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+
+  .site-header { view-transition-name: site-header; }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) { animation-duration: 200ms; }
+}
