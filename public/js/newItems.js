@@ -89,12 +89,22 @@ const NewItems = {
 
   /** «3 строки в 2 накладных» вместо загадочного «3 / 2». */
   _where(lines, invoices) {
-    const pl = (n, one, few, many) => {
-      const m10 = n % 10, m100 = n % 100;
-      return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
-    };
+    const pl = this._pl;
     return `${lines} ${pl(lines, 'строка', 'строки', 'строк')} в ${invoices} ${pl(invoices, 'накладной', 'накладных', 'накладных')}`;
   },
+
+  _pl(n, one, few, many) {
+    const m10 = n % 10, m100 = n % 100;
+    return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+  },
+
+  /** «1 строку», «3 строки», «5 строк» — вместо сокращения «стр.» («Сопоставить 1 стр.»). */
+  _linesAcc(n) { return `${n} ${this._pl(n, 'строку', 'строки', 'строк')}`; },
+  /** «для 1 строки», «для 3 строк». */
+  _linesGen(n) { return `${n} ${this._pl(n, 'строки', 'строк', 'строк')}`; },
+  _linesNom(n) { return `${n} ${this._pl(n, 'строка', 'строки', 'строк')}`; },
+  /** «1 строка получила это название», «3 строки получили…». */
+  _gotName(n) { return `${this._linesNom(n)} ${n % 10 === 1 && n % 100 !== 11 ? 'получила' : 'получили'} это название`; },
 
   _matches(g, q) {
     return (g.names || []).some(n => String(n).toLowerCase().includes(q))
@@ -145,7 +155,7 @@ const NewItems = {
         <div class="ni-sub">Сопоставьте строки с новой позицией</div></div>`;
     }
     const late = g.lines_without_request_name > 0
-      ? `<div class="ni-warn-text">${Number(g.lines_without_request_name)} стр. пришли позже и уйдут в 1С под своим названием — «Изменить заявку» → «Создать в 1С» даст им название из заявки</div>`
+      ? `<div class="ni-warn-text">Пришли позже: ${this._linesNom(Number(g.lines_without_request_name))} — уйдут в 1С под своим названием — «Изменить заявку» → «Создать в 1С» даст им название из заявки</div>`
       : '';
     return `<div class="ni-cell"><span class="badge badge-processing">Ждёт создания в 1С</span>
       <div class="ni-sub">«${esc(r.name)}», ${esc(r.unit)}</div>${late}
@@ -157,7 +167,7 @@ const NewItems = {
     const p = this.picked;
     const empty = !OnecCatalog.items.length;
     return `<div class="ni-form">
-      <div class="ni-form-title">Сопоставить ${Number(g.lines)} стр. «${esc(g.sample_name)}» с позицией справочника 1С</div>
+      <div class="ni-form-title">Сопоставить ${this._linesAcc(Number(g.lines))} «${esc(g.sample_name)}» с позицией справочника 1С</div>
       ${empty ? '<div class="ni-warning">Справочник 1С ещё не выгружен — выбрать не из чего. Выгрузите номенклатуру из 1С или создайте позицию.</div>' : ''}
       <div class="nom-picker ni-picker">
         <input type="text" class="nom-picker-input" data-search="map" value="${esc(p ? p.name : '')}"
@@ -167,7 +177,7 @@ const NewItems = {
       ${p ? `<div class="ni-picked">Выбрано: <strong>${esc(p.name)}</strong>${p.unit ? ` · ${esc(p.unit)}` : ''}</div>` : ''}
       <div class="field-hint">Все написания товара станут подтверждёнными правилами — следующие накладные сопоставятся сами.</div>
       <div class="ni-form-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-action="submit-map" data-i="${i}"${p ? '' : ' disabled'}>Сопоставить ${Number(g.lines)} стр.</button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="submit-map" data-i="${i}"${p ? '' : ' disabled'}>Сопоставить ${this._linesAcc(Number(g.lines))}</button>
         <button type="button" class="btn btn-outline btn-sm" data-action="close">Отмена</button>
       </div>
     </div>`;
@@ -182,7 +192,7 @@ const NewItems = {
            <button type="button" class="link-btn" data-action="clear-parent">убрать</button></div>`
       : '';
     return `<div class="ni-form">
-      <div class="ni-form-title">Новая позиция в 1С для ${Number(g.lines)} стр. «${esc(g.sample_name)}»</div>
+      <div class="ni-form-title">Новая позиция в 1С для ${this._linesGen(Number(g.lines))} «${esc(g.sample_name)}»</div>
       <div class="ni-form-grid">
         <div class="form-group">
           <label for="ni-name">Название в 1С</label>
@@ -376,13 +386,13 @@ const NewItems = {
     await App.withBusyButton(btn, async () => {
       try {
         const { data } = await App.apiJson('/new-items/create', { method: 'POST', body });
-        App.notify(`1С создаст «${data.request.name}» (${data.request.unit}) — ${data.lines} стр. получили это название`, 'success');
+        App.notify(`1С создаст «${data.request.name}» (${data.request.unit}) — ${this._gotName(Number(data.lines) || 0)}`, 'success');
         this.closeForm(false);
         await this.load();
       } catch (e) {
         const ex = e.status === 409 && e.body && e.body.existing;
         if (ex) {
-          const msg = `В справочнике 1С уже есть «${ex.name}»${ex.unit ? ` (${ex.unit})` : ''} — вторую позицию с таким названием 1С не создаст.\n\nСопоставить ${g.lines} стр. с ней?`;
+          const msg = `В справочнике 1С уже есть «${ex.name}»${ex.unit ? ` (${ex.unit})` : ''} — вторую позицию с таким названием 1С не создаст.\n\nСопоставить ${this._linesAcc(Number(g.lines))} с ней?`;
           if (window.confirm(msg)) {
             try { await this._mapGroup(g, ex.guid); } catch (e2) { App.notify(e2.message || 'Не удалось сопоставить', 'error'); }
           }
