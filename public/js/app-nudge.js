@@ -29,8 +29,14 @@
     el.querySelector('.app-nudge__close').addEventListener('click', () => {
       try { localStorage.setItem(KEY, String(Date.now())); } catch { /* приватный режим */ }
       el.remove();
+      document.body.style.removeProperty('--app-nudge-space');
     });
     document.body.appendChild(el);
+    // Уведомления (#notifications) встают над плашкой, а не поверх неё: высота плашки
+    // растёт с размером текста, поэтому меряем, а не угадываем.
+    const measure = () => document.body.style.setProperty('--app-nudge-space', `${el.offsetHeight}px`);
+    measure();
+    if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(el);
   }
 
   setTimeout(show, 2500);
