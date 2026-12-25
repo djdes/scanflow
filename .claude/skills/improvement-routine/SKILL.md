@@ -91,6 +91,22 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 - Не мержить свой PR: решение владельца. Деплой — только через `main`.
 - Секреты, `.env`, прод-данные — никогда в коммит и в письмо.
 
+## 3а. Перед PR: пересечения с теми, что ждут решения
+
+Рутина PR не сливает, и они копятся (08.12 только от неё ждали решения 8: scanflow #71, #72; ProjectsFlow #138, #140,
+#153; TasksFlow #19, #24, #25). Новый PR в те же файлы даст конфликт у того, кто сольётся вторым.
+
+```bash
+node scanflow/.claude/skills/improvement-routine/pr-overlap.mjs                      # все репозитории
+node scanflow/.claude/skills/improvement-routine/pr-overlap.mjs ProjectsFlow <мои файлы>  # перед открытием PR
+```
+
+Пересечение есть — назвать его в «Рисках» PR и в письме (номер PR и файлы). В репозитории, где от рутины ждут решения
+три PR и больше, новый не открывать, пока владелец не разберёт очередь: взять другой репозиторий.
+
+Сделано 08.12: ProjectsFlow #154 — своя обложка превью (`/og/<slug>.png`) у каждой статьи журнала; пересекается с #140
+и #138 в `BaseLayout.astro`. Обложки статей уже есть у TasksFlow и OrdersFlow; у scanflow и HASSR-Online — проверить.
+
 ## 4. Письмо владельцу (PushNotification = пуш + почта)
 
 ```
