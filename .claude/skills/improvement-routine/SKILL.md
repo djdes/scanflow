@@ -53,6 +53,7 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
 | scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12; у HASSR и OrdersFlow было) |
+| OrdersFlow | шрифты с нашего домена вместо Google Fonts, заголовки Manrope вместо Space Grotesk без кириллицы (#35, 10.12) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
@@ -143,6 +144,11 @@ sitemap scanflow и OrdersFlow.
 RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходникам всех репозиториев, сеть не нужна. Пустая клетка
 там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
 не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
+Шрифты без кириллицы — `bash font-audit.sh` (рядом): по каждой ссылке Google Fonts в исходниках спрашивает у Google CSS
+и ищет подмножество `/* cyrillic */`. Шрифт без кириллицы в заголовках = в одной строке два шрифта (буквы — запасной,
+цифры и латиница — сам шрифт); так найден OrdersFlow #35 (Space Grotesk). На 10.12 остались: yesbeatru `Kanit` и
+`Droid Sans` (`404.html`), scanflow `Outfit` (`tools/hero-video`, не сайт) — мелочь, но первая страница yesbeatru 404 —
+кандидат. Чинить — самохостингом (`@fontsource-variable`, образец — OrdersFlow `public/fonts.css` + `scripts/smoke-fonts.mts`).
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).
