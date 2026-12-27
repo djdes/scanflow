@@ -16,6 +16,7 @@ export interface AutoJobState {
   total: number;
   done: number;
   rejected: number;
+  rejectedKeys: string[];
   consecutiveFailures: number;
   stopRequested: boolean;
   retrying: boolean;
@@ -40,6 +41,7 @@ export function parseAutoJobState(raw: string | null | undefined): AutoJobState 
       total: Number(p.total ?? 0),
       done: Number(p.done ?? 0),
       rejected: Number(p.rejected ?? 0),
+      rejectedKeys: Array.isArray(p.rejectedKeys) ? p.rejectedKeys.filter((k): k is string => typeof k === 'string').slice(0, 50) : [],
       consecutiveFailures: Number(p.consecutiveFailures ?? 0),
       stopRequested: Boolean(p.stopRequested),
       retrying: Boolean(p.retrying),
@@ -87,6 +89,7 @@ export function createRunningJob(input: {
     total: input.total,
     done: 0,
     rejected: 0,
+    rejectedKeys: [],
     consecutiveFailures: 0,
     stopRequested: false,
     retrying: false,

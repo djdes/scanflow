@@ -4,6 +4,7 @@ import path from 'path';
 import {
   DEFAULT_LOCALE,
   FORMAT_LOCALES,
+  formatDate,
   LANGUAGES,
   LOCALE_CURRENCY,
   LOCALE_NAMES,
@@ -189,7 +190,85 @@ function transformHtml(
 
 const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*("([^"]*)"|'([^']*)')/g;
 
-/** Извлекает переводимые строки HTML в плоский словарь `<scope>.<hash>` → русский текст. */
+const JSON_LD_RE = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+const JSON_LD_TEXT_KEYS = new Set(['name', 'headline', 'description', 'text', 'slogan', 'alternateName']);
+const JSON_LD_URL_KEYS = new Set(['url', '@id', 'item']);
+
+function walkJsonLdExtract(node: unknown, onText: (s: string) => void): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) walkJsonLdExtract(item, onText);
+    return;
+  }
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (typeof v === 'string' && JSON_LD_TEXT_KEYS.has(k)) {
+      onText(v);
+    } else if (v && typeof v === 'object') {
+      walkJsonLdExtract(v, onText);
+    }
+  }
+}
+
+function walkJsonLdLocalize(
+  node: unknown,
+  locale: Locale,
+  siteUrl: string,
+  lookup: (clean: string) => string | undefined,
+): unknown {
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((item) => walkJsonLdLocalize(item, locale, siteUrl, lookup));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === 'inLanguage' && typeof v === 'string') {
+      out[k] = locale;
+    } else if (typeof v === 'string' && JSON_LD_TEXT_KEYS.has(k)) {
+      const clean = normalizeForKey(v);
+      const tr = clean && CYRILLIC.test(clean) ? lookup(clean) : undefined;
+      out[k] = tr || v;
+    } else if (typeof v === 'string' && JSON_LD_URL_KEYS.has(k) && v.startsWith(siteUrl)) {
+      const rel = v.slice(siteUrl.length) || '/';
+      out[k] = `${siteUrl}${localizedHref(rel, locale)}`;
+    } else if (v && typeof v === 'object') {
+      out[k] = walkJsonLdLocalize(v, locale, siteUrl, lookup);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function localizeJsonLdBlocks(
+  html: string,
+  scope: string,
+  locale: Locale,
+  siteUrl: string,
+  translations: Readonly<Record<string, string>>,
+): string {
+  const lookup = (clean: string): string | undefined => {
+    const direct = translations[textKey(scope, clean)];
+    if (direct) return direct;
+    if (scope !== 'blogIndex') {
+      const fromBlog = translations[textKey('blogIndex', clean)];
+      if (fromBlog) return fromBlog;
+    }
+    return undefined;
+  };
+  return html.replace(JSON_LD_RE, (full, body: string) => {
+    try {
+      const parsed = JSON.parse(body) as unknown;
+      const localized = walkJsonLdLocalize(parsed, locale, siteUrl, lookup);
+      const serialized = JSON.stringify(localized)
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+      return `<script type="application/ld+json">${serialized}</script>`;
+    } catch {
+      return full;
+    }
+  });
+}
+
+/** Извлекает переводимые строки HTML (включая текстовые поля JSON-LD) в плоский словарь `<scope>.<hash>` → русский текст. */
 export function extractHtmlCatalog(html: string, scope: string): Record<string, string> {
   const catalog: Record<string, string> = {};
   const record = (raw: string) => {
@@ -219,6 +298,16 @@ export function extractHtmlCatalog(html: string, scope: string): Record<string, 
       return '';
     },
   );
+
+  JSON_LD_RE.lastIndex = 0;
+  let jm: RegExpExecArray | null;
+  while ((jm = JSON_LD_RE.exec(html)) !== null) {
+    try {
+      walkJsonLdExtract(JSON.parse(jm[1]), record);
+    } catch {
+      // невалидный JSON-LD пропускаем
+    }
+  }
   return catalog;
 }
 
@@ -382,10 +471,21 @@ export function localizePublicHtml(opts: LocalizePublicHtmlOptions): string {
 
   let html = opts.html;
 
-  // 1. Перевод текстовых узлов/атрибутов и локализация ссылок
+  // 1. Перевод текстовых узлов/атрибутов, JSON-LD, дат <time datetime="YYYY-MM-DD"> и ссылок
   const hasTranslations = Object.keys(translations).length > 0;
   if (hasTranslations || locale !== DEFAULT_LOCALE) {
     html = translateHtml(html, opts.scope, translations, opts.basePath, locale);
+    html = localizeJsonLdBlocks(html, opts.scope, locale, siteUrl, translations);
+  }
+  if (locale !== DEFAULT_LOCALE) {
+    html = html.replace(
+      /<time\b([^>]*\bdatetime="(\d{4}-\d{2}-\d{2})"[^>]*)>([^<]*)<\/time>/gi,
+      (_m, attrs: string, iso: string) => `<time${attrs}>${escapeHtmlText(formatDate(locale, `${iso}T12:00:00Z`))}</time>`,
+    );
+    const minWord = opts.clientMessages?.['notify.blog.min'];
+    if (minWord && minWord !== 'мин') {
+      html = html.replace(/(<\/b>\s*)мин(\s*·)/g, `$1${escapeHtmlText(minWord)}$2`);
+    }
   }
 
   // 2. <html lang="...">

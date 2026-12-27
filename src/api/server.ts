@@ -6,13 +6,15 @@ import path from 'path';
 import { LEGAL_PAGES, type LegalPage } from '../legal/documents';
 import {
   readOrBuildPromoBundle,
+  renderLocalized404,
   renderLocalizedPublicMarkdown,
   renderLocalizedPublicPage,
   type LocalizedPageSpec,
 } from '../seo/promoCache';
 import { prefersMarkdown } from '../seo/promoMarkdown';
-import { isTargetLocale, LANGUAGES, type Locale } from '../i18n/locales';
-import { SITE_LOCALE_COOKIE } from '../i18n/siteLocale';
+import { DEFAULT_LOCALE, isLocale, isTargetLocale, LANGUAGES, localePrefix, type Locale } from '../i18n/locales';
+import { parseCookie, SITE_LOCALE_COOKIE } from '../i18n/siteLocale';
+import { serverT } from '../i18n/serverT';
 import i18nRouter from './routes/i18n';
 import translationsRouter from './routes/translations';
 import { config } from '../config';
@@ -373,8 +375,10 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
   // Slug-валидация: 32 hex символа — отсекает мусор/SQL до touch'а БД.
   app.get('/magic/:token', async (req, res) => {
     const token = req.params.token;
+    const cookieLoc = parseCookie(req.headers.cookie, SITE_LOCALE_COOKIE);
+    let loc: Locale = isLocale(cookieLoc) ? cookieLoc : DEFAULT_LOCALE;
     if (!/^[a-f0-9]{32}$/.test(token)) {
-      res.status(404).type('html').send('<h1>Ссылка недействительна</h1><p>Если письмо старое, попробуйте восстановить доступ на <a href="/">scanflow.ru</a>.</p>');
+      res.status(404).type('html').send(`<h1>${serverT(loc, 'magic.invalidHeading')}</h1><p>${serverT(loc, 'magic.invalidText')}</p>`);
       return;
     }
     let user;
@@ -382,22 +386,23 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
       user = await userRepo.findByMagicToken(token);
     } catch (e) {
       logger.error('magic-link lookup failed', { error: (e as Error).message });
-      res.status(500).type('html').send('<h1>Внутренняя ошибка</h1>');
+      res.status(500).type('html').send(`<h1>${serverT(loc, 'magic.internalError')}</h1>`);
       return;
     }
     if (!user) {
-      res.status(404).type('html').send('<h1>Ссылка недействительна</h1><p>Возможно, вы запросили новое письмо — старая ссылка перестала работать. Откройте свежее письмо.</p>');
+      res.status(404).type('html').send(`<h1>${serverT(loc, 'magic.invalidHeading')}</h1><p>${serverT(loc, 'magic.expiredText')}</p>`);
       return;
     }
-    // GET only validates the token. The browser exchanges it through same-origin
-    // POST below, so mail-provider link scanners cannot consume a one-time link
-    // merely by prefetching the URL.
+    if (user.locale && isLocale(user.locale)) loc = user.locale;
+    const title = serverT(loc, 'magic.title');
+    const opening = serverT(loc, 'magic.opening');
+    const usedText = serverT(loc, 'magic.usedText').replace(/</g, '&lt;').replace(/'/g, "\\'");
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.type('html').send(`<!DOCTYPE html>
-<html lang="ru"><head><meta charset="utf-8"><title>Входим в ScanFlow…</title>
+<html lang="${loc}"><head><meta charset="utf-8"><title>${title}</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fafafa;color:#171717;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}p{font-size:14px;color:#737373}@media (prefers-color-scheme:dark){body{background:#000;color:#ededed}p{color:#a1a1a1}}</style>
-</head><body><p>Открываем кабинет…</p>
+</head><body><p>${opening}</p>
 <script>
   (async () => {
     try {
@@ -410,10 +415,9 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
       localStorage.setItem('apiKey', session.apiKey);
       localStorage.setItem('adminUsername', session.username);
       localStorage.setItem('adminRole', session.role);
-      // Onboarding-wizard покажется автоматически, если шаги не завершены.
       location.replace('/app.html#/onboarding');
     } catch (e) {
-      document.body.innerHTML = '<p>Ссылка уже использована или устарела. Войдите вручную с данными из письма.</p>';
+      document.body.innerHTML = '<p>${usedText}</p>';
     }
   })();
 </script>
@@ -612,7 +616,10 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
       res.status(404).json({ error: 'Not found' });
       return;
     }
-    res.status(404).sendFile('404.html', { root: publicDir });
+    const prefix = localePrefix(req.path);
+    const cookieLoc = parseCookie(req.headers.cookie, SITE_LOCALE_COOKIE);
+    const loc: Locale = prefix ?? (isLocale(cookieLoc) ? cookieLoc : DEFAULT_LOCALE);
+    res.status(404).type('html').send(renderLocalized404(loc, publicDir));
   });
 
   // Terminal error handler (must be the LAST app.use): multer → 413/400,

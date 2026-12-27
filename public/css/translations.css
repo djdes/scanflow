@@ -137,6 +137,30 @@
   flex-wrap: wrap;
 }
 
+.tr-job-rejected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.tr-rejected-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.tr-rejected-chip:hover {
+  border-color: var(--primary);
+}
+
 .tr-nightly-row {
   display: flex;
   align-items: flex-start;

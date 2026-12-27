@@ -334,4 +334,12 @@ yesbeatru провисел 4 дня, баг на проде оставался).
 **По завершению прогона** — PR тоже сливается сразу (не ждать владельца), после зелёных проверок,
 и проверяется успешная выкладка. Не прошла — чинить в том же прогоне или явно сообщить в уведомлении.
 
+50. **Anti-clone (`src/security/antiClone/`):** новые API-префиксы-виджеты вносить в `SECTION_GROUP` (`scoring.ts`), в т.ч. `translations: 'settings'`. Запросы из кабинета слать через `App.api()` / `App.apiJson()`, чтобы прикладывался заголовок `UiGuard.headers()`.
+51. **Мультиязычность и админка переводов (`src/i18n/*`, `src/translations/*`, миграция 101):**
+   - Единственный реестр языков — `src/i18n/locales.ts` (18 языков: `ru` в коде + 17 языков в БД `translation_overrides`, без JSON-файлов переводов и без папок маршрутов).
+   - Публичные страницы (`/<locale>/…`, `/`, `/blog`, `/blog/:slug`, `/privacy|consent|terms`, `404`, `.md`) и `/api/i18n/bundle` работают с 0 SQL — только из атомарных дисковых снимков `data/promo-cache/` (`promo-bundle.json`, `translation-overrides-<locale>.json`, `hidden-locales.json`; `BUNDLE_FORMAT = 6`).
+   - Исходный `public/index.html` на диске НЕ модифицировать (побайтовая проверка `tests/seo/promoOverview.test.ts`): перевод текстов, JSON-LD, дат `<time datetime>`, `hreflang`, `canonical`, `noindex` и переключателей языков выполняется на лету при рендере в `src/i18n/htmlLocalizer.ts` / `src/seo/promoCache.ts`.
+   - Автоперевод (`src/translations/autoTranslate.ts`, `autoJobRunner.ts`, `nightlyRunner.ts`) идёт строго через `aiText()` (`src/ai/gateway.ts`, правило 40), проверяет ICU-плейсхолдеры, разметку и отсутствие неожиданной кириллицы, а запись в БД защищена SQL-условием `updated_by_id IS NULL` (ручные правки никогда не затираются).
+   - Серверные письма, `/magic/:token`, Telegram и Web Push используют `serverT(locale, key, params)` из `src/i18n/serverT.ts` по `users.locale`.
+
 **Выкладка здесь:** слияние в `main` → «Deploy to scanflow.ru», проверка `curl -s https://scanflow.ru/health` (`"status":"ok"`).

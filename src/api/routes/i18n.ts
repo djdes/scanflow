@@ -21,18 +21,20 @@ function buildTextMap(locale: Locale, merged: Readonly<Record<string, string>>, 
   if (locale === DEFAULT_LOCALE) return {};
   const base = getBaseCatalog();
   const out: Record<string, string> = {};
-  const allowHtmlPrefix = scope === 'mobile' ? 'mobileHtml.' : 'appHtml.';
+  const allowedPrefixes = scope === 'mobile'
+    ? ['mobileHtml.', 'jsMobile.']
+    : ['appHtml.', 'jsCabinet.'];
   for (const [key, ruVal] of Object.entries(RU_MESSAGES)) {
     const tr = merged[key];
     if (tr && tr !== ruVal && /[А-Яа-яЁё]/.test(ruVal)) {
-      out[ruVal.replace(/\s+/g, ' ').trim()] = tr;
+      out[ruVal.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim()] = tr;
     }
   }
   for (const [key, ruVal] of Object.entries(base)) {
-    if (!key.startsWith(allowHtmlPrefix)) continue;
+    if (!allowedPrefixes.some((p) => key.startsWith(p))) continue;
     const tr = merged[key];
     if (tr && tr !== ruVal && /[А-Яа-яЁё]/.test(ruVal)) {
-      out[ruVal.replace(/\s+/g, ' ').trim()] = tr;
+      out[ruVal.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim()] = tr;
     }
   }
   return out;

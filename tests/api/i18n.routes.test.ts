@@ -5,6 +5,22 @@ import request from 'supertest';
 vi.mock('../../src/database/db', () => ({ getDb: () => ({ prepare: () => ({ get: async () => undefined, all: async () => [], run: async () => ({ changes: 0, lastInsertRowid: 0 }) }) }) }));
 vi.mock('../../src/watcher/fileWatcher', () => ({ FileWatcher: class {} }));
 vi.mock('../../src/mapping/nomenclatureMapper', () => ({ NomenclatureMapper: class {} }));
+vi.mock('../../src/database/repositories/userRepo', () => ({
+  userRepo: {
+    findByApiKey: async (key: string) => {
+      if (key === 'admin-key') {
+        return { id: 1, username: 'admin', role: 'admin', is_superadmin: 1, is_blocked: 0, can_edit_translations: 1 };
+      }
+      if (key === 'translator-key') {
+        return { id: 2, username: 'translator', role: 'user', is_superadmin: 0, is_blocked: 0, can_edit_translations: 1 };
+      }
+      if (key === 'plain-user-key') {
+        return { id: 3, username: 'plain', role: 'user', is_superadmin: 0, is_blocked: 0, can_edit_translations: 0 };
+      }
+      return undefined;
+    },
+  },
+}));
 
 import { createServer } from '../../src/api/server';
 import { FileWatcher } from '../../src/watcher/fileWatcher';
@@ -85,5 +101,61 @@ describe('i18n public and localized routes', () => {
   it('protects /api/translations with apiKeyAuth', async () => {
     const res = await request(app).get('/api/translations');
     expect(res.status).toBe(401);
+  });
+
+  it('serves localized 404 page for /en/<missing> and localizes JSON-LD on /en/blog', async () => {
+    const nf = await request(app).get('/en/definitely-missing-page');
+    expect(nf.status).toBe(404);
+    expect(nf.headers['content-type']).toMatch(/html/);
+    expect(nf.text).toContain('<html lang="en"');
+
+    const blogEn = await request(app).get('/en/blog');
+    expect(blogEn.status).toBe(200);
+    expect(blogEn.text).toContain('"url":"https://scanflow.ru/en/blog"');
+  });
+
+  it('enforces RBAC on /api/translations and new admin endpoints', async () => {
+    const plain = await request(app)
+      .get('/api/translations')
+      .set('x-api-key', 'plain-user-key');
+    expect(plain.status).toBe(403);
+
+    const translatorList = await request(app)
+      .get('/api/translations?locales=en')
+      .set('x-api-key', 'translator-key');
+    expect(translatorList.status).toBe(200);
+    expect(translatorList.body.view.locales).toEqual(['en']);
+    expect(translatorList.body.actor.canEditTranslations).toBe(true);
+    expect(translatorList.body.actor.canManageLanguages).toBe(false);
+
+    const translatorExport = await request(app)
+      .get('/api/translations/export?locale=en')
+      .set('x-api-key', 'translator-key');
+    expect(translatorExport.status).toBe(200);
+    expect(translatorExport.body.locale).toBe('en');
+
+    const translatorPatchVis = await request(app)
+      .patch('/api/translations')
+      .set('x-api-key', 'translator-key')
+      .send({ hideIncompleteBelow: 80 });
+    expect(translatorPatchVis.status).toBe(403);
+
+    const translatorResetAuto = await request(app)
+      .delete('/api/translations/auto-rows?locale=en')
+      .set('x-api-key', 'translator-key');
+    expect(translatorResetAuto.status).toBe(403);
+
+    const adminResetAuto = await request(app)
+      .delete('/api/translations/auto-rows?locale=en')
+      .set('x-api-key', 'admin-key');
+    expect(adminResetAuto.status).toBe(200);
+    expect(adminResetAuto.body.locale).toBe('en');
+
+    const adminBadImport = await request(app)
+      .post('/api/translations/import')
+      .set('x-api-key', 'admin-key')
+      .send({ locale: 'zz', entries: { 'language.label': 'X' } });
+    expect(adminBadImport.status).toBe(400);
+    expect(adminBadImport.body.error).toBe('unknown_locale');
   });
 });

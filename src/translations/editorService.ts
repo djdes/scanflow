@@ -15,6 +15,7 @@ import {
 } from './snapshots';
 import {
   cellState,
+  deleteAutomaticOverrides,
   deleteOverride,
   effectiveRussian,
   listLanguageStats,
@@ -309,6 +310,144 @@ export async function listTranslationHistory(input: { locale?: string; key?: str
   const entityId = input.locale && input.key ? `${input.locale}:${input.key}` : undefined;
   const rows = await listTranslationAudit({ entityId, limit: input.limit ?? 50 });
   return historyItemsFromAudit(rows);
+}
+
+/** Скрывает в переключателе все нерусские языки с готовностью ниже `threshold` (например 80%). */
+export async function hideIncompleteLocales(threshold: number, actor: TranslationActor): Promise<{ hidden: Locale[]; newlyHidden: number }> {
+  const minPct = Math.max(1, Math.min(100, Math.trunc(threshold)));
+  const [stats, currentHidden] = await Promise.all([listLanguageStats(), readHiddenLocalesFromDb()]);
+  const nextSet = new Set<Locale>(currentHidden);
+  let newlyHidden = 0;
+  for (const st of stats) {
+    if (st.locale === DEFAULT_LOCALE) continue;
+    if (st.percent < minPct && !nextSet.has(st.locale)) {
+      nextSet.add(st.locale);
+      newlyHidden++;
+    }
+  }
+  const hidden = [...nextSet];
+  await writePlatformSetting(HIDDEN_LOCALES_SETTING, JSON.stringify(hidden));
+  await refreshHiddenLocalesSnapshot().catch(() => {});
+  await writeTranslationAudit({
+    userId: actor.userId,
+    userName: actor.username,
+    action: 'locale_hide_incomplete',
+    entityId: 'locale:*',
+    details: { threshold: minPct, newlyHidden, hiddenCount: hidden.length },
+  }).catch(() => {});
+  return { hidden, newlyHidden };
+}
+
+/** Удаляет только автоматические переводы языка (`updated_by_id IS NULL`), не трогая ручные правки. */
+export async function resetAutomaticOverrides(locale: TargetLocale, actor: TranslationActor): Promise<number> {
+  const deleted = await deleteAutomaticOverrides(locale);
+  await refreshTranslationSnapshot(locale).catch(() => {});
+  await writeTranslationAudit({
+    userId: actor.userId,
+    userName: actor.username,
+    action: 'auto_rows_reset',
+    entityId: `${locale}:*`,
+    details: { locale, deleted },
+  }).catch(() => {});
+  return deleted;
+}
+
+/** Экспорт всех строк языка в JSON (для внешнего переводчика-носителя). */
+export async function exportLocaleEntries(locale: Locale) {
+  const base = getBaseCatalog();
+  const data = await loadRows([DEFAULT_LOCALE, locale]);
+  const ruRows = data.get(DEFAULT_LOCALE);
+  const targetRows = data.get(locale);
+  const entries = Object.keys(base).sort().map((key) => {
+    const ru = effectiveRussian(key, base, ruRows);
+    const cell = cellState(locale, key, base, targetRows?.get(key), ru);
+    return {
+      key,
+      section: categoryForKey(key).id,
+      ru,
+      value: cell.value ?? '',
+      manual: cell.manual,
+      automatic: cell.automatic,
+      stale: cell.stale,
+    };
+  });
+  return { locale, exportedAt: new Date().toISOString(), count: entries.length, entries };
+}
+
+/** Импорт переводов из JSON с проверкой ICU-подстановок и защитой ручных правок. */
+export async function importLocaleEntries(input: {
+  locale: Locale;
+  entries: ReadonlyArray<{ key: string; value: string }>;
+  overwriteManual?: boolean;
+  actor: TranslationActor;
+}): Promise<{ imported: number; skipped: number; errors: Array<{ key: string; code: string; expected?: string }> }> {
+  const base = getBaseCatalog();
+  const validPairs = input.entries.filter((e) => typeof e.key === 'string' && typeof e.value === 'string');
+  const keys = validPairs.map((e) => e.key).filter((k) => Object.hasOwn(base, k));
+  const existingMap = await loadRowsForKeys([DEFAULT_LOCALE, input.locale], keys);
+  const ruRows = existingMap.get(DEFAULT_LOCALE);
+  const targetRows = existingMap.get(input.locale);
+
+  let imported = 0;
+  let skipped = 0;
+  const errors: Array<{ key: string; code: string; expected?: string }> = [];
+
+  for (const item of validPairs) {
+    if (!Object.hasOwn(base, item.key)) {
+      skipped++;
+      continue;
+    }
+    const existing = targetRows?.get(item.key);
+    if (!input.overwriteManual && existing && existing.updatedById !== null) {
+      skipped++;
+      continue;
+    }
+    if (!item.value.trim()) {
+      skipped++;
+      continue;
+    }
+    const baseVal = base[item.key];
+    const sourceRu = effectiveRussian(item.key, base, ruRows);
+    const check = validateOverride({
+      locale: input.locale,
+      value: item.value,
+      base: baseVal,
+      sourceRu: input.locale === DEFAULT_LOCALE ? baseVal : sourceRu,
+      keep: true,
+    });
+    if (!check.ok) {
+      if (errors.length < 100) errors.push({ key: item.key, code: check.code, expected: check.expected });
+      continue;
+    }
+    if (check.kind === 'save') {
+      if (existing && existing.value === check.value) {
+        skipped++;
+        continue;
+      }
+      await upsertManualOverride({
+        locale: input.locale,
+        key: item.key,
+        value: check.value,
+        sourceRu: input.locale === DEFAULT_LOCALE ? null : sourceRu,
+        userId: input.actor.userId,
+      });
+      imported++;
+    } else {
+      skipped++;
+    }
+  }
+
+  if (imported > 0) {
+    await refreshTranslationSnapshot(input.locale).catch(() => {});
+    await writeTranslationAudit({
+      userId: input.actor.userId,
+      userName: input.actor.username,
+      action: 'override_import',
+      entityId: `${input.locale}:*`,
+      details: { locale: input.locale, imported, skipped, errorCount: errors.length },
+    }).catch(() => {});
+  }
+  return { imported, skipped, errors };
 }
 
 export const SUPPORTED_LOCALES = LOCALES;

@@ -31,6 +31,8 @@ import { checkAndRecordSend } from './rateLimit';
 import { getWeeklyPriceRises, type DigestWindow, type WeeklyRise } from '../services/analyticsPrices';
 import { isoWeekKey, parseDbDateTime } from '../services/analyticsMath';
 import type { EventType } from './types';
+import { DEFAULT_LOCALE, formatNumber, type Locale } from '../i18n/locales';
+import { serverT, userLocaleOf } from '../i18n/serverT';
 
 export const PRICE_DIGEST_KIND = 'price_rises_week';
 /** Переключатель в профиле (notify_events), без которого сводка не уходит. */
@@ -72,21 +74,26 @@ export function weekLabel(window: DigestWindow): string {
 /** Текст сводки (plain text, как остальные сообщения бота — экранировать не нужно). */
 export function buildWeeklyPriceDigestMessage(
   rises: readonly WeeklyRise[],
-  opts: { link?: string; window?: DigestWindow } = {},
+  opts: { link?: string; window?: DigestWindow; locale?: Locale } = {},
 ): string {
+  const locale = opts.locale ?? DEFAULT_LOCALE;
   const link = opts.link ?? analyticsPricesUrl();
   const label = opts.window ? weekLabel(opts.window) : '';
   const shown = rises.slice(0, MAX_ROWS);
-  const lines = [`📈 Подорожания за неделю${label ? ` ${label}` : ''}`, ''];
+  const fmtMoney = (n: number) => locale === DEFAULT_LOCALE ? money(n) : formatNumber(locale, n, { maximumFractionDigits: n >= 100 ? 0 : 2 });
+  const fmtPct = (n: number) => locale === DEFAULT_LOCALE ? pct(n) : formatNumber(locale, n, { maximumFractionDigits: 1 });
+  const lines = [`📈 ${serverT(locale, 'notify.digest.title')}${label ? ` ${label}` : ''}`, ''];
   for (const r of shown) {
-    const impact = r.impact_rub != null && r.impact_rub >= 1 ? `, +${money(r.impact_rub)} ₽ на объёме недели` : '';
-    lines.push(`• ${clip(r.name, MAX_NAME)}, ${r.unit} — ${clip(r.supplier, MAX_SUPPLIER)}: ${money(r.from_price)} → ${money(r.to_price)} ₽ (+${pct(r.change_pct)}%${impact})`);
+    const impact = r.impact_rub != null && r.impact_rub >= 1
+      ? `, ${serverT(locale, 'notify.digest.impact', { amount: fmtMoney(r.impact_rub) })}`
+      : '';
+    lines.push(`• ${clip(r.name, MAX_NAME)}, ${r.unit} — ${clip(r.supplier, MAX_SUPPLIER)}: ${fmtMoney(r.from_price)} → ${fmtMoney(r.to_price)} ₽ (+${fmtPct(r.change_pct)}%${impact})`);
   }
   if (rises.length > shown.length) {
     const rest = rises.length - shown.length;
-    lines.push(`… и ещё ${rest} ${positionsWord(rest)}`);
+    lines.push(locale === DEFAULT_LOCALE ? `… и ещё ${rest} ${positionsWord(rest)}` : serverT(locale, 'notify.digest.more', { count: rest }));
   }
-  lines.push('', `Динамика цен и у кого дешевле: ${link}`);
+  lines.push('', serverT(locale, 'notify.digest.link', { link }));
   const text = lines.join('\n');
   return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text;
 }
@@ -159,7 +166,8 @@ export async function notifyWeeklyPriceRises(ownerUserId: number | null, window?
 
     const rises = await getWeeklyPriceRises(ownerUserId, week);
     if (rises.length === 0) return false;
-    const text = buildWeeklyPriceDigestMessage(rises, { window: week });
+    const ownerLocale = await userLocaleOf(ownerUserId);
+    const text = buildWeeklyPriceDigestMessage(rises, { window: week, locale: ownerLocale });
 
     if (!(await claimDigest(ownerUserId, PRICE_DIGEST_KIND, key, rises.length))) {
       logger.info('priceDigest: already sent this week, skipping', { ownerUserId, week: key });

@@ -1,4 +1,6 @@
 import type { EventPayload, EventType } from './types';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/locales';
+import { serverT } from '../i18n/serverT';
 
 /**
  * Уведомления на телефон (Web Push, мобильное приложение /m/ — правило 48):
@@ -14,6 +16,8 @@ export interface PushMessage {
   tag: string;
   /** Число на значке приложения («Проверить»), если известно. */
   badge?: number;
+  /** Язык уведомления для `showNotification(..., { lang })`. */
+  lang?: Locale;
 }
 
 interface InvoiceLike {
@@ -54,36 +58,59 @@ function plural(n: number, one: string, few: string, many: string): string {
  * загрузку, «в очередь 1С» и правки человек сделал сам, недельная сводка идёт
  * отдельной рассылкой.
  */
-export function pushMessage(eventType: EventType, payload: EventPayload, invoice: InvoiceLike): PushMessage | null {
+export function pushMessage(
+  eventType: EventType,
+  payload: EventPayload,
+  invoice: InvoiceLike,
+  locale: Locale = DEFAULT_LOCALE,
+): PushMessage | null {
   const id = Number(invoice.id ?? payload.invoice_id);
-  const base = { url: `/m/#/inv/${id}`, tag: `inv-${id}` };
-  const line = who(invoice) || 'Откройте, чтобы посмотреть.';
+  const base = locale === DEFAULT_LOCALE
+    ? { url: `/m/#/inv/${id}`, tag: `inv-${id}` }
+    : { url: `/m/#/inv/${id}`, tag: `inv-${id}`, lang: locale };
+  const line = who(invoice) || serverT(locale, 'notify.push.openToView');
   switch (eventType) {
-    case 'invoice_recognized': return { title: 'Накладная прочитана', body: line, ...base };
-    case 'recognition_error': return { title: 'Не прочиталась накладная', body: 'Переснимите при хорошем свете.', ...base };
+    case 'invoice_recognized': return { title: serverT(locale, 'notify.push.recognizedTitle'), body: line, ...base };
+    case 'recognition_error': return { title: serverT(locale, 'notify.push.errorTitle'), body: serverT(locale, 'notify.push.errorBody'), ...base };
     case 'suspicious_total': {
       const supplier = shortSupplier(invoice.supplier);
-      return { title: 'Проверьте сумму', body: supplier ? `${supplier}: сумма не сходится.` : 'Сумма не сходится.', ...base };
+      return {
+        title: serverT(locale, 'notify.push.suspiciousTitle'),
+        body: supplier ? serverT(locale, 'notify.push.suspiciousSupplierBody', { supplier }) : serverT(locale, 'notify.push.suspiciousBody'),
+        ...base,
+      };
     }
-    case 'elevated_prices': return { title: 'Цены выше обычного', body: line, ...base };
-    case 'sent_to_1c': return { title: 'Накладная в 1С ✓', body: line, ...base };
-    case 'sber_payment_overdue': return { title: 'Не оплачена накладная', body: line, ...base };
+    case 'elevated_prices': return { title: serverT(locale, 'notify.push.elevatedTitle'), body: line, ...base };
+    case 'sent_to_1c': return { title: serverT(locale, 'notify.push.sent1cTitle'), body: line, ...base };
+    case 'sber_payment_overdue': return { title: serverT(locale, 'notify.push.overdueTitle'), body: line, ...base };
     default: return null;
   }
 }
 
 /** Сводка пачки загрузок (пакетный режим уведомлений) или null, если читать нечего. */
-export function pushBatchMessage(summary: { uploaded: number; recognized: number; errors: unknown[] }): PushMessage | null {
+export function pushBatchMessage(
+  summary: { uploaded: number; recognized: number; errors: unknown[] },
+  locale: Locale = DEFAULT_LOCALE,
+): PushMessage | null {
   const ok = summary.recognized;
   const failed = summary.errors.length;
   if (!ok && !failed) return null;
+  if (locale === DEFAULT_LOCALE) {
+    const title = ok
+      ? `${plural(ok, 'Прочитана', 'Прочитано', 'Прочитано')} ${ok} ${plural(ok, 'накладная', 'накладные', 'накладных')}`
+      : `Не прочиталось ${failed} ${plural(failed, 'накладная', 'накладные', 'накладных')}`;
+    const body = failed
+      ? `${failed} не ${plural(failed, 'прочиталась', 'прочитались', 'прочитались')} — переснимите.`
+      : 'Можно проверять.';
+    return { title, body, url: '/m/#/list/all', tag: 'batch' };
+  }
   const title = ok
-    ? `${plural(ok, 'Прочитана', 'Прочитано', 'Прочитано')} ${ok} ${plural(ok, 'накладная', 'накладные', 'накладных')}`
-    : `Не прочиталось ${failed} ${plural(failed, 'накладная', 'накладные', 'накладных')}`;
+    ? serverT(locale, 'notify.push.batchOkTitle', { count: ok })
+    : serverT(locale, 'notify.push.batchFailTitle', { count: failed });
   const body = failed
-    ? `${failed} не ${plural(failed, 'прочиталась', 'прочитались', 'прочитались')} — переснимите.`
-    : 'Можно проверять.';
-  return { title, body, url: '/m/#/list/all', tag: 'batch' };
+    ? serverT(locale, 'notify.push.batchFailBody', { count: failed })
+    : serverT(locale, 'notify.push.batchOkBody');
+  return { title, body, url: '/m/#/list/all', tag: 'batch', lang: locale };
 }
 
 // Службы уведомлений браузеров: Chrome, Android, Яндекс и Samsung — Google (FCM;

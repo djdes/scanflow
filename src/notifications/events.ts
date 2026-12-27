@@ -13,6 +13,7 @@ import { BATCHABLE_EVENTS, NotificationBatcher, summarizeBatch, type BatchSnapsh
 import { type EventType, type EventPayload } from './types';
 import { pushMessage, pushBatchMessage } from './pushMessages';
 import { sendPushToUser } from './push';
+import { userLocaleOf } from '../i18n/serverT';
 
 // Пакетный режим (п.19, флаг движка batch_notify): состояние — в памяти
 // процесса. Потеря при рестарте допустима: накопленное просто не придёт
@@ -112,8 +113,8 @@ export async function emit(
       return;
     }
 
-    // Telegram channel — send if configured. A missing TG config is no longer
-    // an early-return: email below should still go through.
+    const recipientLocale = await userLocaleOf(userId);
+
     const tg = await userRepo.getTelegramConfig(userId);
     if (tg && tg.chat_id && tg.bot_token) {
       await sendInvoiceNotification(
@@ -121,27 +122,22 @@ export async function emit(
         invoice,
         eventType,
         payload,
+        recipientLocale,
       );
     } else {
       logger.debug('notifications.emit: telegram not configured', { eventType, userId });
     }
 
-    // Email channel — parallel to Telegram, gated by the same notify_events
-    // toggle (already checked above). Same mailer transport as registration
-    // emails. Each render includes a link back to the invoice.
     if (cfg.email && smtpConfigured()) {
       try {
-        const rendered = renderRealtime(eventType, payload);
+        const rendered = renderRealtime(eventType, payload, undefined, recipientLocale);
         await sendEmail(cfg.email, rendered.subject, rendered.html);
       } catch (err) {
         logger.warn('notifications.emit: email failed', { eventType, error: (err as Error).message });
       }
     }
 
-    // Телефон (Web Push, мобильное приложение /m/): те же переключатели и тот
-    // же лимит. О том, что человек сделал сам (загрузил, отправил в очередь 1С,
-    // поправил), на телефон не пишем — pushMessage вернёт null.
-    const push = pushMessage(eventType, payload, invoice);
+    const push = pushMessage(eventType, payload, invoice, recipientLocale);
     if (push) await sendPushToUser(userId, push);
   } catch (err) {
     // Defensive: emit() must never throw. Even if the DB is locked or
@@ -221,9 +217,11 @@ async function sendBatchSummary(userId: number, snapshot: BatchSnapshot): Promis
     return;
   }
 
+  const recipientLocale = await userLocaleOf(userId);
+
   const tg = await userRepo.getTelegramConfig(userId);
   if (tg?.chat_id && tg.bot_token) {
-    const text = buildBatchSummaryMessage(summary);
+    const text = buildBatchSummaryMessage(summary, recipientLocale);
     for (const chatId of parseValidChatIds(tg.chat_id)) {
       try {
         await sendMessage(tg.bot_token, chatId, text);
@@ -235,13 +233,13 @@ async function sendBatchSummary(userId: number, snapshot: BatchSnapshot): Promis
     }
   }
 
-  const batchPush = pushBatchMessage(summary);
+  const batchPush = pushBatchMessage(summary, recipientLocale);
   if (batchPush) await sendPushToUser(userId, batchPush);
 
   const cfg = await userRepo.getNotifyConfig(userId);
   if (cfg?.email && smtpConfigured()) {
     try {
-      const rendered = renderBatchSummary(summary);
+      const rendered = renderBatchSummary(summary, undefined, recipientLocale);
       await sendEmail(cfg.email, rendered.subject, rendered.html);
     } catch (err) {
       logger.warn('notifications: batch summary email failed', { userId, error: (err as Error).message });

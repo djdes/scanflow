@@ -37,7 +37,7 @@ const DATASET_NAME = 'promo-bundle';
  * (новое поле, новая вставка в <head>), иначе снимок, собранный прежним кодом
  * при тех же файлах public/, отдавался бы и дальше.
  */
-const BUNDLE_FORMAT = 5; // 5: hreflang sitemap и локализация; 4: видеообзор и листовка в llms.txt; 3: sitemap без «сегодня» в lastmod
+const BUNDLE_FORMAT = 6; // 6: JSON-LD и даты блога локализуются; 5: hreflang sitemap; 4: видеообзор и листовка в llms.txt
 
 export interface ScanflowPromoBundle {
   landingHtml: string;
@@ -437,4 +437,32 @@ export function renderLocalizedPublicMarkdown(
   const prose = htmlProseToMarkdown(page.html);
   const markdown = prose ? `${prose}\n\nCanonical URL: ${canonicalUrl}\n` : resolved.markdown;
   return { markdown, canonicalUrl };
+}
+
+/** Локализованная страница 404 (0 SQL). */
+export function renderLocalized404(
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+): string {
+  const dir = cacheDir || resolvePromoCacheDir();
+  let raw = '';
+  try {
+    raw = fs.readFileSync(path.join(publicDir, '404.html'), 'utf8');
+  } catch {
+    return '<!doctype html><html><body><h1>404</h1></body></html>';
+  }
+  const merged = getMergedCatalog(locale, { publicDir, cacheDir: dir });
+  const hidden = readHiddenLocalesSnapshot(dir);
+  const clientMessages = pickClientMessages(merged);
+  return localizePublicHtml({
+    html: raw,
+    scope: 'error404',
+    locale,
+    basePath: '/',
+    siteUrl: SITE,
+    translations: merged,
+    hiddenLocales: hidden,
+    clientMessages,
+  });
 }

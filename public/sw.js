@@ -6,7 +6,7 @@
 // Меняете список файлов — меняйте номер версии кеша.
 importScripts('/js/share-inbox.js');
 
-const CACHE = 'sf-m-v9';
+const CACHE = 'sf-m-v10';
 const NETWORK_TIMEOUT_MS = 4000;
 const SHELL = [
   '/m/',
@@ -139,7 +139,7 @@ self.addEventListener('push', (event) => {
     badge: '/icon-badge-96.png',
     tag: data.tag || undefined,
     renotify: Boolean(data.tag),
-    lang: 'ru',
+    lang: data.lang || 'ru',
     data: { url: data.url || '/m/' },
   })];
   if (typeof data.badge === 'number' && self.navigator.setAppBadge) {
