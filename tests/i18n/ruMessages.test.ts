@@ -14,6 +14,14 @@ describe('RU_MESSAGES integrity and JS extractor', () => {
     }
   });
 
+  it('keeps ICU markup valid when Russian labels are translated into Latin script', () => {
+    for (const [key, ru] of Object.entries(RU_MESSAGES)) {
+      // Например, /<код> после перевода в /<code> превращается в незакрытый тег.
+      const latin = ru.replace(/[А-Яа-яЁё]+/g, 'word');
+      expect(() => messageArguments(latin), `invalid markup after translation of ${key}`).not.toThrow();
+    }
+  });
+
   it('extractJsStrings ignores comments and template expressions and captures clean UI literals', () => {
     const src = `
       // Комментарий не должен попасть
