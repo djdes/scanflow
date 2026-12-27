@@ -166,7 +166,7 @@ const Mobile = {
     else history.replaceState({ m: 0 }, '');
     this.renderOnline();
     if (window.SfI18n) {
-      window.SfI18n.init('mobile').then(() => {
+      window.SfI18n.init('mobile', App.apiKey ? App.apiJson('/profile') : null).then(() => {
         window.SfI18n.mountPersonalSelect('m-login-lang', { id: 'm-login-lang-select' });
         window.SfI18n.mountPersonalSelect('m-more-lang', { id: 'm-more-lang-select' });
       });
@@ -175,12 +175,6 @@ const Mobile = {
       this.startUploads();
       this.syncPush();
       window.UiGuard?.armTrap(App.apiKey);
-      if (window.SfI18n) {
-        App.apiJson('/profile').then((r) => {
-          const loc = r && r.data && r.data.locale;
-          if (loc) window.SfI18n.syncFromUser(loc);
-        }).catch(() => {});
-      }
     }
     this.route();
   },
@@ -396,9 +390,7 @@ const Mobile = {
     activeButton.textContent = 'Входим…';
     try {
       const body = await getBody();
-      if (path === '/login' && window.SfI18n && window.SfI18n.locale) {
-        body.locale = window.SfI18n.locale;
-      }
+      // Только явный выбор до входа (pending-locale) меняет язык учётной записи.
       const res = await fetch(`/api/auth${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

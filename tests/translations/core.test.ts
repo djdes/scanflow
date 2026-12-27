@@ -9,9 +9,17 @@ import { isAutoCandidate, matchesFilter, parseTranslationView, translationViewSe
 import { buildAutoTranslatePrompt, parseAutoTranslateReply, pluralCategories } from '../../src/translations/autoTranslate';
 import { backoffDelayMs, createRunningJob, isJobLive, isJobStale } from '../../src/translations/autoJob';
 import { isLocaleDue, isNightInMoscow, markTried, NIGHTLY_RETRY_MS } from '../../src/translations/nightly';
-import { getMergedCatalog, writeHiddenLocalesSnapshot, readHiddenLocalesSnapshot, writeTranslationOverridesSnapshot } from '../../src/translations/snapshots';
+import { TARGET_LOCALES } from '../../src/i18n/locales';
+import { parseHiddenLocalesSetting, getMergedCatalog, writeHiddenLocalesSnapshot, readHiddenLocalesSnapshot, writeTranslationOverridesSnapshot } from '../../src/translations/snapshots';
 
 describe('translations core helpers', () => {
+  it('keeps unpublished targets hidden until an explicit visibility decision', () => {
+    expect(parseHiddenLocalesSetting(null)).toEqual(TARGET_LOCALES);
+    expect(parseHiddenLocalesSetting('bad json')).toEqual(TARGET_LOCALES);
+    expect(parseHiddenLocalesSetting('[]')).toEqual([]);
+    expect(parseHiddenLocalesSetting('["en", "en", "ru", "xx"]')).toEqual(['en']);
+  });
+
   it('validates overrides and detects stale/untranslatable rows', () => {
     expect(nothingToTranslate('PDF 123')).toBe(true);
     expect(nothingToTranslate('Привет')).toBe(false);

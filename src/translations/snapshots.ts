@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { getDb } from '../database/db';
-import { DEFAULT_LOCALE, FALLBACK_LOCALE, isLocale, isTargetLocale, LOCALES, type Locale } from '../i18n/locales';
+import { DEFAULT_LOCALE, FALLBACK_LOCALE, isLocale, isTargetLocale, LOCALES, TARGET_LOCALES, type Locale } from '../i18n/locales';
 import { extractHtmlCatalog, extractSiteHtmlCatalogs } from '../i18n/htmlLocalizer';
 import { extractSiteJsCatalogs } from '../i18n/jsExtractor';
 import { RU_MESSAGES } from '../i18n/ruMessages';
@@ -121,8 +121,8 @@ export function writeTranslationOverridesSnapshot(
 }
 
 export function readHiddenLocalesSnapshot(cacheDir?: string): Locale[] {
-  const data = readSnapshotJson<unknown>(hiddenLocalesPath(cacheDir), []);
-  if (!Array.isArray(data)) return [];
+  const data = readSnapshotJson<unknown>(hiddenLocalesPath(cacheDir), TARGET_LOCALES);
+  if (!Array.isArray(data)) return [...TARGET_LOCALES];
   return data.filter((v): v is Locale => isTargetLocale(v));
 }
 
@@ -144,13 +144,15 @@ export function localeOverridesStamp(locale: Locale, cacheDir?: string): string 
 }
 
 export function parseHiddenLocalesSetting(raw: string | null | undefined): Locale[] {
-  if (!raw) return [];
+  // До первого решения администратора или автопубликации нет открытых переводов.
+  // Явно сохранённый [] по-прежнему означает «показывать все».
+  if (!raw) return [...TARGET_LOCALES];
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return [...TARGET_LOCALES];
     return [...new Set(parsed.filter((v): v is Locale => isTargetLocale(v)))];
   } catch {
-    return [];
+    return [...TARGET_LOCALES];
   }
 }
 

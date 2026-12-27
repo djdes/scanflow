@@ -24,7 +24,7 @@ import {
   loadRowsForKeys,
   readPlatformSetting,
   upsertManualOverride,
-  writePlatformSetting,
+  updatePlatformSetting,
   writeTranslationAudit,
 } from './store';
 import {
@@ -70,13 +70,13 @@ export async function setLocaleVisibility(
   if (!isTargetLocale(locale)) {
     throw Object.assign(new Error('unknown_locale'), { code: 'unknown_locale' });
   }
-  const current = await readHiddenLocalesFromDb();
-  const nextSet = new Set<Locale>(current);
-  if (visible) nextSet.delete(locale);
-  else nextSet.add(locale);
-  const next = [...nextSet];
-  await writePlatformSetting(HIDDEN_LOCALES_SETTING, JSON.stringify(next));
-  await refreshHiddenLocalesSnapshot().catch(() => {});
+  await updatePlatformSetting(HIDDEN_LOCALES_SETTING, (raw) => {
+    const hidden = new Set(parseHiddenLocalesSetting(raw));
+    if (visible) hidden.delete(locale);
+    else hidden.add(locale);
+    return { next: JSON.stringify([...hidden]), result: null };
+  });
+  const next = await refreshHiddenLocalesSnapshot();
   await writeTranslationAudit({
     userId: actor.userId,
     userName: actor.username,
@@ -252,6 +252,7 @@ export async function saveOverride(input: {
   key: string;
   value: string;
   keep?: boolean;
+  deferSnapshot?: boolean;
   actor: TranslationActor;
 }): Promise<{ ok: true; key: string; locale: Locale; action: 'save' | 'reset'; value: string | null } | { ok: false; code: string; expected?: string }> {
   if (!isLocale(input.locale)) return { ok: false, code: 'unknown_locale' };
@@ -284,7 +285,7 @@ export async function saveOverride(input: {
       entityId: `${locale}:${input.key}`,
       details: { locale, key: input.key, before, after: null, automatic: false },
     }).catch(() => {});
-    await refreshTranslationSnapshot(locale).catch(() => {});
+    if (!input.deferSnapshot) await refreshTranslationSnapshot(locale);
     return { ok: true, key: input.key, locale, action: 'reset', value: locale === DEFAULT_LOCALE ? baseVal : null };
   }
 
@@ -302,7 +303,7 @@ export async function saveOverride(input: {
     entityId: `${locale}:${input.key}`,
     details: { locale, key: input.key, before, after: check.value, automatic: false },
   }).catch(() => {});
-  await refreshTranslationSnapshot(locale).catch(() => {});
+  if (!input.deferSnapshot) await refreshTranslationSnapshot(locale);
   return { ok: true, key: input.key, locale, action: 'save', value: check.value };
 }
 
@@ -315,19 +316,16 @@ export async function listTranslationHistory(input: { locale?: string; key?: str
 /** Скрывает в переключателе все нерусские языки с готовностью ниже `threshold` (например 80%). */
 export async function hideIncompleteLocales(threshold: number, actor: TranslationActor): Promise<{ hidden: Locale[]; newlyHidden: number }> {
   const minPct = Math.max(1, Math.min(100, Math.trunc(threshold)));
-  const [stats, currentHidden] = await Promise.all([listLanguageStats(), readHiddenLocalesFromDb()]);
-  const nextSet = new Set<Locale>(currentHidden);
-  let newlyHidden = 0;
-  for (const st of stats) {
-    if (st.locale === DEFAULT_LOCALE) continue;
-    if (st.percent < minPct && !nextSet.has(st.locale)) {
-      nextSet.add(st.locale);
-      newlyHidden++;
+  const stats = await listLanguageStats();
+  const newlyHidden = await updatePlatformSetting(HIDDEN_LOCALES_SETTING, (raw) => {
+    const next = new Set(parseHiddenLocalesSetting(raw));
+    const previous = next.size;
+    for (const st of stats) {
+      if (st.locale !== DEFAULT_LOCALE && st.percent < minPct) next.add(st.locale);
     }
-  }
-  const hidden = [...nextSet];
-  await writePlatformSetting(HIDDEN_LOCALES_SETTING, JSON.stringify(hidden));
-  await refreshHiddenLocalesSnapshot().catch(() => {});
+    return { next: JSON.stringify([...next]), result: next.size - previous };
+  });
+  const hidden = await refreshHiddenLocalesSnapshot();
   await writeTranslationAudit({
     userId: actor.userId,
     userName: actor.username,

@@ -49,6 +49,7 @@
     translatorsOpen: false,
     glossaryOpen: false,
     glossary: [],
+    glossaryDraft: { translations: {} },
     autoPublishReady: true,
     auditModal: null, // { locale, loading, report }
     catsOpen: false,
@@ -158,7 +159,7 @@
 
   function schedulePoll() {
     clearTimeout(state.pollTimer);
-    if (state.job && state.job.status === 'running' && !state.job.stale) {
+    if (state.active && state.job && state.job.status === 'running' && !state.job.stale) {
       state.pollTimer = setTimeout(pollJob, POLL_MS);
     }
   }
@@ -166,13 +167,14 @@
   async function pollJob() {
     try {
       var res = await App.apiJson('/translations/auto');
-      var prevStatus = state.job && state.job.status;
+      var previous = state.job;
       state.job = res.job || null;
-      if (prevStatus === 'running' && state.job && state.job.status !== 'running') {
-        await fetchList(true);
-      } else {
-        render();
+      if (!state.job || state.job.status !== 'running' || state.job.locale !== previous?.locale) {
+        if (state.modal) state.refreshOnClose = true;
+        else await fetchList(true);
       }
+      var banner = document.getElementById('tr-job-slot');
+      if (banner) banner.innerHTML = renderJobBanner();
       schedulePoll();
     } catch (e) {
       schedulePoll();
@@ -194,6 +196,7 @@
       var data = await App.apiJson('/translations?' + sp.toString());
       state.actor = data.actor || state.actor;
       state.languages = data.languages || [];
+      window.SfI18n.updateOfferedLanguages(state.languages);
       state.hidden = data.hidden || [];
       state.nightly = Boolean(data.nightly);
       state.job = data.job || null;
@@ -234,8 +237,9 @@
       var data = await App.apiJson('/translations', { method: 'PATCH', body: { locale: locale, visible: visible } });
       state.hidden = data.hidden || [];
       state.languages.forEach(function (l) {
-        if (l.locale === locale) l.visible = visible;
+        l.visible = state.hidden.indexOf(l.locale) === -1;
       });
+      window.SfI18n.updateOfferedLanguages(state.languages);
       render();
     } catch (err) {
       App.notify(errText(err.body && err.body.error || 'generic'), 'error');
@@ -280,11 +284,26 @@
     }
   }
 
-  async function startIndexedBatch() {
+  function indexedTargets() {
+    return state.languages.filter(function (l) { return l.locale !== 'ru' && l.indexed; });
+  }
+
+  function confirmIndexedBatch() {
+    var codes = indexedTargets().map(function (l) { return l.locale.toUpperCase(); });
+    state.confirm = {
+      title: tr('translationEditor.languages.confirmBatch', { locales: codes.join(', ') }),
+      text: tr('translationEditor.languages.confirmText'),
+      confirmLabel: tr('translationEditor.languages.confirmStart'),
+      onConfirm: function () { startBatch('indexed', state.autoPublishReady); },
+    };
+    render();
+  }
+
+  async function startBatch(batch, autoPublish) {
     try {
       var data = await App.apiJson('/translations/auto', {
         method: 'POST',
-        body: { batch: 'indexed', autoPublish: Boolean(state.autoPublishReady) },
+        body: { batch: batch, autoPublish: Boolean(autoPublish) },
       });
       state.job = data.job || null;
       schedulePoll();
@@ -488,25 +507,31 @@
 
   async function saveAllDrafts() {
     var list = Object.values(state.drafts);
-    if (!list.length) return;
+    if (!list.length || state.saving) return;
+    state.saving = true;
     try {
-      var res = await App.apiJson('/translations', {
-        method: 'PUT',
-        body: { items: list.map(function (d) { return { locale: d.locale, key: d.key, value: d.value }; }) },
-      });
       var okCount = 0;
-      (res.results || []).forEach(function (item) {
-        if (item.ok) {
-          delete state.drafts[draftId(item.locale, item.key)];
-          okCount++;
-        } else if (item.locale && item.key && state.drafts[draftId(item.locale, item.key)]) {
-          state.drafts[draftId(item.locale, item.key)].error = errText(item.code, item.expected);
-        }
-      });
+      for (var offset = 0; offset < list.length; offset += 200) {
+        var items = list.slice(offset, offset + 200).map(function (d) {
+          return { locale: d.locale, key: d.key, value: d.value };
+        });
+        var res = await App.apiJson('/translations', { method: 'PUT', body: { items: items } });
+        (res.results || []).forEach(function (item) {
+          var id = draftId(item.locale, item.key);
+          if (item.ok) {
+            if (state.drafts[id]?.value === item.value) delete state.drafts[id];
+            okCount++;
+          } else if (state.drafts[id]) {
+            state.drafts[id].error = errText(item.code, item.expected);
+          }
+        });
+      }
       App.notify(tr('translationEditor.toasts.savedMany', { count: okCount }), okCount ? 'success' : 'error');
       await fetchList(true);
     } catch (err) {
       App.notify(errText((err.body && err.body.error) || 'generic'), 'error');
+    } finally {
+      state.saving = false;
     }
   }
 
@@ -534,6 +559,10 @@
     state.modal = null;
     state.modalError = '';
     render();
+    if (state.refreshOnClose) {
+      state.refreshOnClose = false;
+      fetchList(true);
+    }
   }
 
   function renderJobBanner() {
@@ -589,7 +618,7 @@
   }
 
   function renderLanguagesPanel() {
-    var readyCount = state.languages.filter(function (l) { return l.missing === 0; }).length;
+    var readyCount = state.languages.filter(function (l) { return l.missing === 0 && !l.stale; }).length;
     var hiddenCount = state.languages.filter(function (l) { return !l.visible; }).length;
     var summary = tr('translationEditor.languages.summary', {
       total: state.languages.length,
@@ -601,7 +630,7 @@
 
     var cards = state.languages.map(function (lang) {
       var isRu = lang.locale === 'ru';
-      var statusText = lang.missing === 0
+      var statusText = lang.missing === 0 && !lang.stale
         ? tr('translationEditor.languages.complete')
         : tr('translationEditor.languages.progress', { percent: lang.percent, missing: lang.missing });
       var staleBadge = lang.stale > 0
@@ -646,7 +675,7 @@
     var hasVisibleIncomplete = state.languages.some(function (l) { return l.locale !== 'ru' && l.visible && l.percent < 80; });
     var bulkControls = canManage
       ? '<div class="tr-bulk-bar">'
-        + '<button type="button" class="btn btn-primary btn-sm" data-tr-act="batch-indexed"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.translateIndexed')) + '</button>'
+        + '<button type="button" class="btn btn-primary btn-sm" data-tr-act="batch-indexed"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.translateIndexed', { count: indexedTargets().length })) + '</button>'
         + '<label class="tr-check-inline"><input type="checkbox" data-tr-autopublish' + (state.autoPublishReady ? ' checked' : '') + '> <span>' + esc(tr('translationEditor.languages.autoPublishLabel')) + '</span></label>'
         + (hasVisibleIncomplete ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="hide-incomplete">' + esc(tr('translationEditor.languages.hideIncomplete')) + '</button>' : '')
         + '</div>'
@@ -657,7 +686,7 @@
       + '<div class="tr-panel-title"><strong>' + esc(tr('translationEditor.languages.title')) + '</strong><span>' + esc(summary) + '</span></div>'
       + '<span>' + (state.panelOpen ? '▲' : '▼') + '</span></button>'
       + '<div class="tr-panel-body"' + (state.panelOpen ? '' : ' hidden') + '>'
-      + renderJobBanner()
+      + '<div id="tr-job-slot">' + renderJobBanner() + '</div>'
       + '<p class="tr-subtitle">' + esc(tr('translationEditor.languages.hint')) + (canManage ? '' : ' ' + esc(tr('translationEditor.languages.readOnly'))) + '</p>'
       + bulkControls
       + '<div class="tr-nightly-row">'
@@ -693,6 +722,24 @@
       + '</div></div>';
   }
 
+  function renderGlossaryForm() {
+    var draft = state.glossaryDraft;
+    var fields = state.languages.filter(function (l) { return l.locale !== 'ru'; }).map(function (l) {
+      return '<label>' + esc(l.name) + ' (' + esc(l.locale.toUpperCase()) + ')'
+        + '<input type="text" maxlength="200" data-glossary-lang="' + esc(l.locale) + '" value="'
+        + esc(draft.translations[l.locale] || '') + '"></label>';
+    }).join('');
+    return '<form class="tr-glossary-form" id="tr-glossary-form">'
+      + '<input type="text" id="tr-glossary-term" maxlength="191" placeholder="' + esc(tr('translationEditor.glossary.termPlaceholder')) + '" value="' + esc(draft.term || '') + '" required>'
+      + '<input type="text" id="tr-glossary-note" maxlength="500" placeholder="' + esc(tr('translationEditor.glossary.note')) + '" value="' + esc(draft.note || '') + '">'
+      + '<label class="tr-check-inline"><input type="checkbox" id="tr-glossary-dnt"' + (draft.doNotTranslate ? ' checked' : '') + '> <span>' + esc(tr('translationEditor.glossary.doNotTranslate')) + '</span></label>'
+      + '<details class="tr-glossary-locales"' + (draft.expanded ? ' open' : '') + '><summary>' + esc(tr('translationEditor.glossary.languages')) + '</summary>'
+      + '<div>' + fields + '</div></details>'
+      + '<button type="submit" class="btn btn-primary btn-sm">' + esc(tr('translationEditor.glossary.save')) + '</button>'
+      + (draft.id ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="glossary-cancel">' + esc(tr('common.cancel')) + '</button>' : '')
+      + '</form>';
+  }
+
   function renderGlossaryPanel() {
     var rowsHtml = state.glossary.length
       ? state.glossary.map(function (g) {
@@ -708,6 +755,7 @@
           + (g.note ? ' <span class="tr-subtitle">' + esc(g.note) + '</span>' : '')
           + (transPairs ? '<div class="tr-glossary-pairs">' + transPairs + '</div>' : '')
           + '</div>'
+          + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="glossary-edit" data-id="' + esc(g.id) + '">' + esc(tr('common.edit')) + '</button>'
           + delBtn
           + '</div>';
       }).join('')
@@ -719,15 +767,7 @@
       + '<span>' + (state.glossaryOpen ? '▲' : '▼') + '</span></button>'
       + '<div class="tr-panel-body"' + (state.glossaryOpen ? '' : ' hidden') + '>'
       + '<p class="tr-subtitle">' + esc(tr('translationEditor.glossary.description')) + '</p>'
-      + '<form class="tr-glossary-form" id="tr-glossary-form">'
-      + '<input type="text" id="tr-glossary-term" placeholder="' + esc(tr('translationEditor.glossary.termPlaceholder')) + '" required>'
-      + '<input type="text" id="tr-glossary-en" placeholder="EN (optional)">'
-      + '<input type="text" id="tr-glossary-uz" placeholder="UZ (optional)">'
-      + '<input type="text" id="tr-glossary-kk" placeholder="KK (optional)">'
-      + '<input type="text" id="tr-glossary-note" placeholder="Комментарий">'
-      + '<label class="tr-check-inline"><input type="checkbox" id="tr-glossary-dnt"> <span>' + esc(tr('translationEditor.glossary.doNotTranslate')) + '</span></label>'
-      + '<button type="submit" class="btn btn-primary btn-sm">' + esc(tr('translationEditor.glossary.save')) + '</button>'
-      + '</form>'
+      + renderGlossaryForm()
       + '<div class="tr-glossary-list">' + rowsHtml + '</div>'
       + '</div></div>';
   }
@@ -835,7 +875,7 @@
       }).join('');
     }
 
-    var thead = '<tr><th class="tr-key-cell">Ключ</th><th>RU (исходник)</th>'
+    var thead = '<tr><th class="tr-key-cell">' + esc(tr('translationEditor.keyColumn')) + '</th><th>' + esc(tr('translationEditor.sourceColumn')) + '</th>'
       + state.view.locales.map(function (loc) {
         return '<th>' + esc(langName(loc)) + ' (' + esc(loc.toUpperCase()) + ')</th>';
       }).join('')
@@ -1090,10 +1130,20 @@
       else if (act === 'toggle-cats') { state.catsOpen = !state.catsOpen; render(); }
       else if (act === 'toggle-picker') { state.pickerOpen = !state.pickerOpen; render(); }
       else if (act === 'whole-translate') confirmWholeTranslate(actBtn.dataset.locale);
-      else if (act === 'batch-indexed') startIndexedBatch();
+      else if (act === 'batch-indexed') confirmIndexedBatch();
       else if (act === 'quality-audit') openQualityAudit(actBtn.dataset.locale);
       else if (act === 'audit-close') { state.auditModal = null; render(); }
-      else if (act === 'glossary-delete') {
+      else if (act === 'glossary-edit') {
+        var entry = state.glossary.find(function (g) { return g.id === Number(actBtn.dataset.id); });
+        if (!entry) return;
+        state.glossaryDraft = { id: entry.id, term: entry.term, note: entry.note, doNotTranslate: entry.doNotTranslate,
+          translations: Object.assign({}, entry.translations), expanded: true };
+        render();
+        document.getElementById('tr-glossary-term').focus();
+      } else if (act === 'glossary-cancel') {
+        state.glossaryDraft = { translations: {} };
+        render();
+      } else if (act === 'glossary-delete') {
         App.apiJson('/translations/glossary/' + encodeURIComponent(actBtn.dataset.id), { method: 'DELETE' })
           .then(function (d) {
             state.glossary = d.entries || [];
@@ -1119,6 +1169,7 @@
         var jk = actBtn.dataset.key || '';
         var jloc = actBtn.dataset.locale || '';
         if (jk) {
+          state.view.filter = 'all';
           state.view.query = jk;
           state.view.page = 1;
           if (jloc && jloc !== 'ru' && state.view.locales.indexOf(jloc) === -1) {
@@ -1128,7 +1179,9 @@
           fetchList(false);
         }
       } else if (act === 'job-stop') stopWholeTranslate();
-      else if (act === 'job-continue') startWholeTranslate(actBtn.dataset.locale);
+      else if (act === 'job-continue' && state.job) {
+        startBatch([state.job.locale].concat(state.job.queue || []), state.job.autoPublish);
+      }
       else if (act === 'job-dismiss') {
         if (state.job && state.job.id) {
           state.dismissedJobId = state.job.id;
@@ -1243,6 +1296,14 @@
     });
 
     root.addEventListener('input', function (e) {
+      if (e.target.closest('#tr-glossary-form')) {
+        var draft = state.glossaryDraft;
+        draft.expanded = document.querySelector('.tr-glossary-locales').open;
+        if (e.target.id === 'tr-glossary-term') draft.term = e.target.value;
+        if (e.target.id === 'tr-glossary-note') draft.note = e.target.value;
+        if (e.target.id === 'tr-glossary-dnt') draft.doNotTranslate = e.target.checked;
+        if (e.target.dataset.glossaryLang) draft.translations[e.target.dataset.glossaryLang] = e.target.value.trim();
+      }
       if (e.target.id === 'tr-search-input') {
         clearTimeout(state.searchTimer);
         var val = e.target.value;
@@ -1272,27 +1333,19 @@
           });
       } else if (e.target.id === 'tr-glossary-form') {
         e.preventDefault();
-        var termEl = document.getElementById('tr-glossary-term');
-        var enEl = document.getElementById('tr-glossary-en');
-        var uzEl = document.getElementById('tr-glossary-uz');
-        var kkEl = document.getElementById('tr-glossary-kk');
-        var noteEl = document.getElementById('tr-glossary-note');
-        var dntEl = document.getElementById('tr-glossary-dnt');
-        var term = termEl ? termEl.value.trim() : '';
-        if (!term) return;
-        var translations = {};
-        if (enEl && enEl.value.trim()) translations.en = enEl.value.trim();
-        if (uzEl && uzEl.value.trim()) translations.uz = uzEl.value.trim();
-        if (kkEl && kkEl.value.trim()) translations.kk = kkEl.value.trim();
+        var draft = state.glossaryDraft;
+        if (!draft.term?.trim()) return;
         App.apiJson('/translations/glossary', {
           method: 'POST',
           body: {
-            term: term,
-            doNotTranslate: Boolean(dntEl && dntEl.checked),
-            translations: translations,
-            note: noteEl ? noteEl.value.trim() : null,
+            id: draft.id > 0 ? draft.id : undefined,
+            term: draft.term.trim(),
+            doNotTranslate: Boolean(draft.doNotTranslate),
+            translations: draft.translations,
+            note: draft.note || null,
           },
         }).then(function (d) {
+          state.glossaryDraft = { translations: {} };
           state.glossary = d.entries || [];
           App.notify(tr('translationEditor.glossary.saved'), 'success');
           render();
@@ -1313,11 +1366,16 @@
 
   window.Translations = {
     open() {
+      state.active = true;
       parseHashView();
       wire();
-      fetchList(false);
+      window.SfI18n.ready().then(function () {
+        if (location.hash.split('?')[0] === '#/translations') fetchList(false);
+      });
     },
     leave() {
+      state.active = false;
+      clearTimeout(state.searchTimer);
       clearTimeout(state.pollTimer);
     },
   };

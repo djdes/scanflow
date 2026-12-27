@@ -28,7 +28,7 @@ import {
 import {
   effectiveRussian,
   listMissingKeys,
-  loadRows,
+  listLanguageStats,
   loadRowsForKeys,
   readPlatformSetting,
   updatePlatformSetting,
@@ -52,7 +52,7 @@ export async function readAutoJob(): Promise<(AutoJobState & { stale: boolean })
 async function patchJob(id: string, fn: (job: AutoJobState) => AutoJobState): Promise<AutoJobState | null> {
   return updatePlatformSetting(AUTO_JOB_SETTING, (raw) => {
     const cur = parseAutoJobState(raw);
-    if (!cur || cur.id !== id) return { next: raw ?? '', result: null };
+    if (!cur || cur.id !== id || cur.status !== 'running') return { next: raw ?? '', result: null };
     const next = { ...fn(cur), updatedAt: new Date().toISOString() };
     return { next: JSON.stringify(next), result: next };
   });
@@ -87,17 +87,9 @@ async function notifyAdminJobFinished(job: AutoJobState): Promise<void> {
 
 async function maybeAutoPublishLocale(locale: TargetLocale, actor: { id: number | null; name: string | null }): Promise<boolean> {
   try {
-    const base = getBaseCatalog();
-    const total = Object.keys(base).length;
-    if (total === 0) return false;
-    const rowsMap = await loadRows([locale]);
-    const rows = rowsMap.get(locale) ?? new Map();
-    let translated = 0;
-    for (const k of Object.keys(base)) {
-      if (rows.get(k)?.value?.trim()) translated++;
-    }
-    const percent = Math.round((translated / total) * 100);
-    if (percent < 80) return false;
+    const [, stats] = await listLanguageStats(undefined, [locale]);
+    if (!stats?.total || stats.percent < 80) return false;
+    const { percent } = stats;
     const changed = await updatePlatformSetting(HIDDEN_LOCALES_SETTING, (raw) => {
       const hidden = parseHiddenLocalesSetting(raw);
       if (!hidden.includes(locale)) return { next: JSON.stringify(hidden), result: false };
@@ -123,15 +115,16 @@ async function maybeAutoPublishLocale(locale: TargetLocale, actor: { id: number 
 async function finishJob(id: string, status: 'done' | 'stopped' | 'failed', errorCode: AutoJobErrorCode | null): Promise<AutoJobState | null> {
   const finished = await patchJob(id, (cur) => ({
     ...cur,
-    status,
-    errorCode,
+    status: cur.stopRequested ? 'stopped' : status,
+    queue: status === 'done' && !cur.stopRequested ? [] : cur.queue,
+    errorCode: cur.stopRequested ? null : errorCode,
     retrying: false,
     finishedAt: new Date().toISOString(),
   }));
-  if (finished && status === 'done' && finished.autoPublish) {
+  if (finished?.status === 'done' && finished.autoPublish) {
     await maybeAutoPublishLocale(finished.locale, { id: finished.startedBy, name: finished.startedByName });
   }
-  if (finished && (status === 'done' || status === 'failed')) {
+  if (finished && (finished.status === 'done' || finished.status === 'failed')) {
     await notifyAdminJobFinished(finished);
   }
   return finished;
@@ -197,13 +190,14 @@ export async function startLanguageJob(input: {
   return { ok: true, job: created };
 }
 
-/** Запускает последовательный перевод нескольких языков (например, всех 6 индексируемых). */
+/** Запускает последовательный перевод нескольких языков (например, всех индексируемых). */
 export async function startBatchLanguageJob(input: {
   locales: TargetLocale[];
   autoPublish?: boolean;
   startedBy: number | null;
   startedByName: string | null;
 }): Promise<{ ok: true; job: AutoJobState } | { ok: false; code: 'ai_not_configured' | 'job_running' | 'nothing_to_translate' }> {
+  if (isJobLive(await readAutoJob())) return { ok: false, code: 'job_running' };
   const unique = [...new Set(input.locales)];
   for (let i = 0; i < unique.length; i++) {
     const loc = unique[i];
@@ -281,7 +275,7 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
   try {
     while (offset < keys.length) {
       const state = await readAutoJob();
-      if (!state || state.id !== jobId) return;
+      if (!state || state.id !== jobId || state.status !== 'running') return;
       if (state.stopRequested) {
         await finishJob(jobId, 'stopped', null);
         await refreshTranslationSnapshot(locale).catch(() => {});
@@ -315,9 +309,9 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
 
         if (acceptedEntries.length === 0) {
           consecutiveFailures++;
-          totalRejected += res.rejected.length;
-          pushRejected(res.rejected);
           if (consecutiveFailures >= AUTO_JOB_MAX_FAILURES) {
+            totalRejected += res.rejected.length;
+            pushRejected(res.rejected);
             await patchJob(jobId, (c) => ({ ...c, done: totalDone, rejected: totalRejected, rejectedKeys: [...rejectedKeys], consecutiveFailures }));
             await finishJob(jobId, 'failed', 'ai_bad_replies');
             await refreshTranslationSnapshot(locale).catch(() => {});
@@ -328,8 +322,9 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
           continue;
         }
 
-        await writeAutomaticRows(locale, acceptedEntries);
-        totalDone += acceptedEntries.length;
+        const owner = await readAutoJob();
+        if (owner?.id !== jobId || owner.status !== 'running') return;
+        totalDone += await writeAutomaticRows(locale, acceptedEntries);
         totalRejected += res.rejected.length;
         pushRejected(res.rejected);
         consecutiveFailures = 0;
@@ -370,23 +365,43 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
       }
     }
 
-    await patchJob(jobId, (c) => ({ ...c, done: totalDone, rejected: totalRejected, consecutiveFailures: 0, retrying: false }));
-    const finished = await finishJob(jobId, 'done', null);
-    await refreshTranslationSnapshot(locale).catch(() => {});
-    logger.info('auto-translate job finished', { jobId, locale, done: totalDone, rejected: totalRejected });
-
-    // Если в очереди есть следующие языки — запускаем следующий автоматически
-    if (finished && finished.queue.length > 0 && !finished.stopRequested) {
-      if (activeJobId === jobId) activeJobId = null;
-      await startBatchLanguageJob({
-        locales: finished.queue,
-        autoPublish: finished.autoPublish,
-        startedBy: finished.startedBy,
-        startedByName: finished.startedByName,
-      }).catch((err) => {
-        logger.warn('auto-translate queue chain failed', { error: (err as Error).message });
-      });
+    // Не показываем done между языками. Пока меняется язык, блокировка очереди
+    // остаётся у того же задания, включая время записи снимка и уведомления.
+    await refreshTranslationSnapshot(locale);
+    const current = await patchJob(jobId, (c) => ({
+      ...c, done: totalDone, rejected: totalRejected, consecutiveFailures: 0, retrying: false,
+    }));
+    if (!current) return;
+    logger.info('auto-translate language finished', { jobId, locale, done: totalDone, rejected: totalRejected });
+    for (const [index, nextLocale] of current.queue.entries()) {
+      const owner = await readAutoJob();
+      if (owner?.id !== jobId || owner.status !== 'running') return;
+      if (owner.stopRequested) break;
+      const missing = await listMissingKeys(nextLocale);
+      if (!missing.length) {
+        if (current.autoPublish) {
+          await maybeAutoPublishLocale(nextLocale, { id: current.startedBy, name: current.startedByName });
+        }
+        continue;
+      }
+      const next = await patchJob(jobId, (c) => c.stopRequested ? c : createRunningJob({
+        id: jobId,
+        locale: nextLocale,
+        total: missing.length,
+        queue: current.queue.slice(index + 1),
+        autoPublish: current.autoPublish,
+        startedBy: current.startedBy,
+        startedByName: current.startedByName,
+      }));
+      if (!next) return;
+      if (next.stopRequested) break;
+      if (current.autoPublish) {
+        await maybeAutoPublishLocale(locale, { id: current.startedBy, name: current.startedByName });
+      }
+      await notifyAdminJobFinished({ ...current, status: 'done' });
+      return runJobLoop(jobId, nextLocale, missing);
     }
+    await finishJob(jobId, 'done', null);
   } finally {
     clearInterval(heartbeat);
   }
