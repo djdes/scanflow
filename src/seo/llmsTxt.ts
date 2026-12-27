@@ -1,4 +1,8 @@
 import { Article } from './articles';
+import { REGIONAL_PAGES } from './regionalPages';
+import { DEFAULT_LOCALE, LOCALE_NAMES, type Locale } from '../i18n/locales';
+import { localizedHref } from '../i18n/siteLocale';
+import { textKey } from '../i18n/htmlLocalizer';
 
 /**
  * /llms.txt — короткое описание сайта для ИИ-помощников (ChatGPT, Алиса,
@@ -154,5 +158,84 @@ export function buildLlmsTxt(siteUrl: string, landingHtml: string, articles: Art
     '',
   );
 
+  return lines.join('\n');
+}
+
+/** Локализованный `/:locale/llms.txt` для нерусских языков (0 SQL). */
+export function buildLocalizedLlmsTxt(
+  siteUrl: string,
+  localizedLandingHtml: string,
+  articles: Article[],
+  locale: Locale,
+  translations?: Readonly<Record<string, string>>,
+): string {
+  if (locale === DEFAULT_LOCALE) {
+    return buildLlmsTxt(siteUrl, localizedLandingHtml, articles);
+  }
+  const base = siteUrl.replace(/\/+$/, '');
+  const tr = (scope: string, ru: string): string => {
+    if (!translations) return ru;
+    const clean = ru.replace(/\s+/g, ' ').trim();
+    return translations[textKey(scope, clean)] || translations[textKey('blogIndex', clean)] || ru;
+  };
+  const lines: string[] = [`# ScanFlow (${LOCALE_NAMES[locale]})`, ''];
+  const description = landingDescription(localizedLandingHtml);
+  if (description) lines.push(`> ${description}`, '');
+
+  lines.push(
+    '## Pages',
+    '',
+    `- [Home](${base}${localizedHref('/', locale)})`,
+    `- [Blog](${base}${localizedHref('/blog', locale)})`,
+    `- [RSS](${base}${localizedHref('/blog/rss.xml', locale)})`,
+    `- [Full guide](${base}${localizedHref('/llms-full.txt', locale)})`,
+    '',
+  );
+
+  if (REGIONAL_PAGES.length > 0) {
+    lines.push('## Regional Solutions (CIS)', '');
+    for (const p of REGIONAL_PAGES) {
+      const scope = `regional.${p.slug}`;
+      lines.push(`- [${tr(scope, p.title)}](${base}${localizedHref(`/solutions/${p.slug}`, locale)}): ${tr(scope, p.metaDescription)}`);
+    }
+    lines.push('');
+  }
+
+  const video = landingVideo(localizedLandingHtml);
+  const leaflet = landingLeaflet(localizedLandingHtml);
+  if (video || leaflet) {
+    lines.push('## Media', '');
+    if (video) {
+      lines.push(`- [${video.name}](${base}${video.path})${video.description ? `: ${video.description}` : ''}`);
+    }
+    if (leaflet) {
+      lines.push(`- [${leaflet.title}](${base}/promo/scanflow-leaflet.${locale}.html)`);
+    }
+    lines.push('');
+  }
+
+  if (articles.length > 0) {
+    lines.push('## Articles', '');
+    for (const a of articles) {
+      const scope = `blog.${a.slug}`;
+      lines.push(`- [${oneLine(tr(scope, a.title))}](${base}${localizedHref(`/blog/${a.slug}`, locale)}): ${oneLine(tr(scope, a.description))}`);
+    }
+    lines.push('');
+  }
+
+  const faq = landingFaq(localizedLandingHtml);
+  if (faq.length > 0) {
+    lines.push('## FAQ', '');
+    for (const { q, a } of faq) lines.push(`### ${q}`, '', a, '');
+  }
+
+  lines.push(
+    '## Legal',
+    '',
+    `- [Privacy](${base}${localizedHref('/privacy', locale)})`,
+    `- [Consent](${base}${localizedHref('/consent', locale)})`,
+    `- [Terms](${base}${localizedHref('/terms', locale)})`,
+    '',
+  );
   return lines.join('\n');
 }

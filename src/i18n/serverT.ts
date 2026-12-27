@@ -13,8 +13,9 @@ export function serverT(
   key: string,
   params?: Record<string, string | number | null | undefined>,
   fallback?: string,
+  opts?: { cacheDir?: string },
 ): string {
-  const merged = locale === DEFAULT_LOCALE ? RU_MESSAGES : getMergedCatalog(locale);
+  const merged = locale === DEFAULT_LOCALE ? RU_MESSAGES : getMergedCatalog(locale, opts);
   const template = merged[key] ?? RU_MESSAGES[key] ?? fallback ?? key;
   return params ? formatMessage(template, params, locale) : template;
 }

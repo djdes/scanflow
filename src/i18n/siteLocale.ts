@@ -25,8 +25,10 @@ export function parseCookie(cookieHeader: string | undefined, name: string): str
 
 export function isTranslatedPublicPath(path: string): boolean {
   if (path === '/' || path === '/index.md') return true;
-  if (path === '/blog' || path === '/blog.md') return true;
+  if (path === '/blog' || path === '/blog.md' || path === '/blog/rss.xml') return true;
+  if (path === '/llms.txt' || path === '/llms-full.txt') return true;
   if (/^\/blog\/[a-z0-9]+(-[a-z0-9]+)*(\.md)?$/.test(path)) return true;
+  if (/^\/solutions\/[a-z0-9]+(-[a-z0-9]+)*$/.test(path)) return true;
   const bare = path.endsWith('.md') ? path.slice(0, -3) : path;
   if (bare.startsWith('/') && LEGAL_SET.has(bare.slice(1))) return true;
   return false;

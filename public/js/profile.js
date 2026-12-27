@@ -55,6 +55,12 @@
       if (window.SfI18n) {
         if (data.locale) window.SfI18n.syncFromUser(data.locale);
         window.SfI18n.mountPersonalSelect('profile-lang-slot', { id: 'profile-lang-select' });
+        if (window.SfI18n.mountCurrencySelect) {
+          window.SfI18n.mountCurrencySelect('profile-currency-slot', {
+            id: 'profile-currency-select',
+            current: data.currency_pref || 'AUTO',
+          });
+        }
       }
       if (typeof App !== 'undefined') {
         App.canEditTranslations = Boolean(data.can_edit_translations);

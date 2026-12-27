@@ -23,6 +23,20 @@ export const CURATED_CATEGORIES: readonly TranslationCategory[] = [
     priority: 0,
   },
   {
+    id: 'regional',
+    labelKey: 'translationEditor.categories.regional',
+    labelFallback: 'Региональные страницы СНГ',
+    prefixes: ['regional.'],
+    priority: 0,
+  },
+  {
+    id: 'media',
+    labelKey: 'translationEditor.categories.media',
+    labelFallback: 'Субтитры и медиа',
+    prefixes: ['vtt.'],
+    priority: 0,
+  },
+  {
     id: 'legal',
     labelKey: 'translationEditor.categories.legal',
     labelFallback: 'Правовые документы',
@@ -61,7 +75,7 @@ export const CURATED_CATEGORIES: readonly TranslationCategory[] = [
     id: 'errors',
     labelKey: 'translationEditor.categories.errors',
     labelFallback: 'Ошибки и статусы',
-    prefixes: ['errors.', 'status.'],
+    prefixes: ['errors.', 'status.', 'apiError.'],
     priority: 1,
   },
   {

@@ -12,6 +12,7 @@ import { getEngineFlags } from '../../services/engineFlags';
 import { getCompanyAllKgSetting, setCompanyAllKg } from '../../services/companyUnits';
 import { isReservedEmail } from '../../auth/reservedIdentity';
 import { DEFAULT_LOCALE, isLocale } from '../../i18n/locales';
+import { CURRENCY_COOKIE, isCurrency } from '../../i18n/currency';
 import { PENDING_LOCALE_COOKIE, SITE_LOCALE_COOKIE } from '../../i18n/siteLocale';
 
 const router = Router();
@@ -61,6 +62,7 @@ router.get('/', async (req: Request, res: Response) => {
       units_all_kg: await getCompanyAllKgSetting(req.user.id),
       units_all_kg_platform: (await getEngineFlags()).all_kg,
       locale: req.user.locale && isLocale(req.user.locale) ? req.user.locale : DEFAULT_LOCALE,
+      currency_pref: req.user.currency_pref && isCurrency(req.user.currency_pref) ? req.user.currency_pref : null,
       can_edit_translations: Boolean(req.user.can_edit_translations),
       can_manage_languages: req.user.role === 'admin' || Boolean(req.user.is_superadmin),
     },
@@ -78,6 +80,32 @@ router.patch('/locale', async (req: Request, res: Response) => {
   await userRepo.setLocale(req.user.id, locale);
   setSiteLocaleCookie(req, res, locale);
   res.json({ data: { locale } });
+});
+
+router.patch('/currency', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!req.user) { res.status(401).json({ error: 'Нужно войти заново' }); return; }
+  const raw = (req.body ?? {}).currency;
+  const next = raw === null || raw === '' || raw === 'AUTO' ? null : raw;
+  if (next !== null && !isCurrency(next)) {
+    res.status(400).json({ error: 'Неизвестная валюта' });
+    return;
+  }
+  await userRepo.setCurrencyPref(req.user.id, next);
+  const secure = req.secure || req.get('x-forwarded-proto') === 'https';
+  const locale = req.user.locale && isLocale(req.user.locale) ? req.user.locale : DEFAULT_LOCALE;
+  if (next) {
+    res.cookie(CURRENCY_COOKIE, `${locale}:${next}`, {
+      maxAge: 365 * 24 * 60 * 60 * 1000,
+      sameSite: 'lax',
+      path: '/',
+      secure,
+      httpOnly: false,
+    });
+  } else {
+    res.clearCookie(CURRENCY_COOKIE, { path: '/' });
+  }
+  res.json({ data: { currency_pref: next } });
 });
 
 router.patch('/', async (req: Request, res: Response) => {

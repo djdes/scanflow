@@ -3,10 +3,12 @@ import fs from 'fs';
 import path from 'path';
 import { getDb } from '../database/db';
 import { DEFAULT_LOCALE, FALLBACK_LOCALE, isLocale, isTargetLocale, LOCALES, type Locale } from '../i18n/locales';
-import { extractSiteHtmlCatalogs } from '../i18n/htmlLocalizer';
+import { extractHtmlCatalog, extractSiteHtmlCatalogs } from '../i18n/htmlLocalizer';
 import { extractSiteJsCatalogs } from '../i18n/jsExtractor';
 import { RU_MESSAGES } from '../i18n/ruMessages';
+import { extractVttCatalog } from '../i18n/vtt';
 import { resolvePromoCacheDir } from '../seo/promoCache';
+import { buildRegionalPageHtml, REGIONAL_PAGES } from '../seo/regionalPages';
 import { selectSafeOverrides, type FlatCatalog } from './catalog';
 
 /**
@@ -32,7 +34,12 @@ export function getBaseCatalog(publicDir: string = path.resolve(process.cwd(), '
   }
   const html = extractSiteHtmlCatalogs(publicDir);
   const js = extractSiteJsCatalogs(publicDir);
-  const merged = { ...RU_MESSAGES, ...html, ...js };
+  const vtt = extractVttCatalog(publicDir);
+  const regional: Record<string, string> = {};
+  for (const page of REGIONAL_PAGES) {
+    Object.assign(regional, extractHtmlCatalog(buildRegionalPageHtml(page), `regional.${page.slug}`));
+  }
+  const merged = { ...RU_MESSAGES, ...html, ...js, ...vtt, ...regional };
   baseCatalogCache = { publicDir, catalog: merged };
   return merged;
 }

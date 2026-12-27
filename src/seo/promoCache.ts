@@ -8,7 +8,9 @@ import { renderListingHtml, renderPreviewHtml } from './blogRender';
 import { LEGAL_PAGES, LegalPage, legalOperator, renderLegalPage } from '../legal/documents';
 import { applyHeroVariants, injectSiteConfig, siteConfig } from './siteConfig';
 import { injectArticleJsonLd } from './articleSchema';
-import { buildLlmsTxt } from './llmsTxt';
+import { buildLlmsTxt, buildLocalizedLlmsTxt, landingDescription, landingFaq } from './llmsTxt';
+import { buildRegionalPageHtml, findRegionalPage } from './regionalPages';
+import { type OgCardInput } from './ogImage';
 import {
   buildArticleMarkdown,
   buildBlogIndexMarkdown,
@@ -37,7 +39,7 @@ const DATASET_NAME = 'promo-bundle';
  * (новое поле, новая вставка в <head>), иначе снимок, собранный прежним кодом
  * при тех же файлах public/, отдавался бы и дальше.
  */
-const BUNDLE_FORMAT = 6; // 6: JSON-LD и даты блога локализуются; 5: hreflang sitemap; 4: видеообзор и листовка в llms.txt
+const BUNDLE_FORMAT = 7; // 7: региональные страницы СНГ, OG PNG, локализованные RSS/llms.txt/VTT; 6: JSON-LD и даты блога локализуются
 
 export interface ScanflowPromoBundle {
   landingHtml: string;
@@ -465,4 +467,194 @@ export function renderLocalized404(
     hiddenLocales: hidden,
     clientMessages,
   });
+}
+
+/** Локализованная RSS-лента блога `/:locale/blog/rss.xml` (0 SQL). */
+export function renderLocalizedRss(
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const bundle = readOrBuildPromoBundle(publicDir, dir, env);
+  if (locale === DEFAULT_LOCALE) return bundle.rssXml;
+  const articles = Object.values(bundle.articlesBySlug).map((e) => e.article);
+  const merged = getMergedCatalog(locale, { publicDir, cacheDir: dir });
+  return buildRssXml(SITE, articles, locale, merged);
+}
+
+/** Локализованный `/:locale/llms.txt` (0 SQL). */
+export function renderLocalizedLlmsTxt(
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const bundle = readOrBuildPromoBundle(publicDir, dir, env);
+  if (locale === DEFAULT_LOCALE) return bundle.llmsTxt;
+  const landing = renderLocalizedPublicPage({ kind: 'landing' }, locale, publicDir, dir, env);
+  const articles = Object.values(bundle.articlesBySlug).map((e) => e.article);
+  const merged = getMergedCatalog(locale, { publicDir, cacheDir: dir });
+  return buildLocalizedLlmsTxt(SITE, landing?.html || bundle.landingHtml, articles, locale, merged);
+}
+
+/** Локализованный `/:locale/llms-full.txt` (0 SQL). */
+export function renderLocalizedLlmsFullTxt(
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const bundle = readOrBuildPromoBundle(publicDir, dir, env);
+  if (locale === DEFAULT_LOCALE) return bundle.llmsFullTxt;
+  const intro = renderLocalizedLlmsTxt(locale, publicDir, dir, env);
+  const landingMd = renderLocalizedPublicMarkdown({ kind: 'landing' }, locale, publicDir, dir, env);
+  return `${intro}\n---\n\n${landingMd?.markdown || ''}`;
+}
+
+/** Локализованная региональная страница СНГ `/solutions/:slug` и `/:locale/solutions/:slug` (0 SQL). */
+export function renderLocalizedRegionalPage(
+  slug: string,
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+): { html: string; canonicalUrl: string } | null {
+  const def = findRegionalPage(slug);
+  if (!def) return null;
+  const dir = cacheDir || resolvePromoCacheDir();
+  const raw = buildRegionalPageHtml(def, SITE);
+  const merged = getMergedCatalog(locale, { publicDir, cacheDir: dir });
+  const hidden = readHiddenLocalesSnapshot(dir);
+  const clientMessages = pickClientMessages(merged);
+  const basePath = `/solutions/${def.slug}`;
+  const html = localizePublicHtml({
+    html: raw,
+    scope: `regional.${def.slug}`,
+    locale,
+    basePath,
+    siteUrl: SITE,
+    translations: merged,
+    hiddenLocales: hidden,
+    clientMessages,
+  });
+  return { html, canonicalUrl: `${SITE}${localizedHref(basePath, locale)}` };
+}
+
+/** Печатная локализованная листовка A4 `/promo/scanflow-leaflet.:locale.html` (0 SQL). */
+export function renderLocalizedLeafletHtml(
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const landing = renderLocalizedPublicPage({ kind: 'landing' }, locale, publicDir, dir, env);
+  const html = landing?.html || '';
+  const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+  const title = titleMatch ? titleMatch[1] : 'ScanFlow';
+  const desc = landingDescription(html);
+  const faq = landingFaq(html).slice(0, 6);
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const faqItems = faq
+    .map((f) => `<div class="faq"><h3>${esc(f.q)}</h3><p>${esc(f.a)}</p></div>`)
+    .join('\n');
+  const canonical = `${SITE}${localizedHref('/', locale)}`;
+  return `<!DOCTYPE html>
+<html lang="${locale}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${esc(title)} — Overview</title>
+  <meta name="robots" content="noindex, follow">
+  <style>
+    @page { size: A4; margin: 16mm; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; max-width: 780px; margin: 0 auto; padding: 24px; line-height: 1.5; }
+    .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 2px solid #10b981; margin-bottom: 20px; }
+    .brand { font-weight: 800; font-size: 22px; }
+    .btn { background: #0f172a; color: #fff; border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; font-weight: 600; }
+    h1 { font-size: 26px; margin: 0 0 12px; }
+    .desc { font-size: 16px; color: #334155; margin: 0 0 22px; }
+    .faq { margin-bottom: 14px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; break-inside: avoid; }
+    .faq h3 { margin: 0 0 6px; font-size: 15px; }
+    .faq p { margin: 0; font-size: 14px; color: #475569; }
+    .foot { margin-top: 24px; padding-top: 12px; border-top: 1px solid #cbd5e1; font-size: 13px; color: #64748b; }
+    @media print { .no-print { display: none !important; } body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span class="brand">ScanFlow</span>
+    <button type="button" class="btn no-print" onclick="window.print()">Print / Save PDF</button>
+  </div>
+  <h1>${esc(title)}</h1>
+  <p class="desc">${esc(desc)}</p>
+  ${faqItems}
+  <div class="foot">${esc(canonical)}</div>
+</body>
+</html>`;
+}
+
+/** Подготавливает данные для генерации локализованной OG-картинки (0 SQL). */
+export function resolveOgCardInput(
+  kind: 'landing' | 'blog' | 'regional',
+  slug: string,
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): OgCardInput | null {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const bundle = readOrBuildPromoBundle(publicDir, dir, env);
+  const merged = getMergedCatalog(locale, { publicDir, cacheDir: dir });
+
+  if (kind === 'landing') {
+    const landing = renderLocalizedPublicPage({ kind: 'landing' }, locale, publicDir, dir, env);
+    const html = landing?.html || bundle.landingHtml;
+    const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+    const title = titleMatch ? titleMatch[1].replace(/\s*[—–-]\s*ScanFlow.*$/i, '').trim() : 'ScanFlow';
+    const subtitle = landingDescription(html) || 'OCR → 1C';
+    return {
+      locale,
+      slug: 'landing',
+      eyebrow: 'ScanFlow',
+      title,
+      subtitle,
+      urlLabel: `scanflow.ru${localizedHref('/', locale)}`,
+    };
+  }
+
+  if (kind === 'blog') {
+    const entry = bundle.articlesBySlug[slug];
+    if (!entry) return null;
+    const scope = `blog.${slug}`;
+    const cleanTitle = entry.article.title.replace(/\s+/g, ' ').trim();
+    const cleanDesc = entry.article.description.replace(/\s+/g, ' ').trim();
+    const keyHash = (s: string) => `${scope}.${crypto.createHash('sha256').update(s).digest('hex').slice(0, 10)}`;
+    const title = merged[keyHash(cleanTitle)] || cleanTitle;
+    const subtitle = merged[keyHash(cleanDesc)] || cleanDesc;
+    return {
+      locale,
+      slug: `blog-${slug}`,
+      eyebrow: 'ScanFlow Blog',
+      title,
+      subtitle,
+      urlLabel: `scanflow.ru${localizedHref(`/blog/${slug}`, locale)}`,
+    };
+  }
+
+  const regional = findRegionalPage(slug);
+  if (!regional) return null;
+  const scope = `regional.${regional.slug}`;
+  const keyHash = (s: string) => `${scope}.${crypto.createHash('sha256').update(s).digest('hex').slice(0, 10)}`;
+  return {
+    locale,
+    slug: `solutions-${regional.slug}`,
+    eyebrow: merged[keyHash(regional.eyebrow)] || regional.eyebrow,
+    title: merged[keyHash(regional.h1)] || regional.h1,
+    subtitle: merged[keyHash(regional.metaDescription)] || regional.metaDescription,
+    urlLabel: `scanflow.ru${localizedHref(`/solutions/${regional.slug}`, locale)}`,
+  };
 }

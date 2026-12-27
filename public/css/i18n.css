@@ -249,6 +249,49 @@
   font-weight: 500;
 }
 
+/* Режим живой отладки переводов (?i18n_debug=1) */
+.sf-i18n-untranslated {
+  outline: 2px dashed #f59e0b !important;
+  outline-offset: 2px;
+  background-color: rgba(245, 158, 11, 0.08) !important;
+  cursor: help;
+}
+
+.sf-i18n-debug-bar {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 950;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #f59e0b;
+  background: #111827;
+  color: #f9fafb;
+  font-size: 0.8125rem;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+}
+
+.sf-i18n-debug-bar a,
+.sf-i18n-debug-bar button {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  text-decoration: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.sf-i18n-debug-bar a:hover,
+.sf-i18n-debug-bar button:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
 .sf-lang-suggest__stay {
   padding: 6px 10px;
   border: 1px solid var(--border, rgba(120, 119, 116, 0.28));

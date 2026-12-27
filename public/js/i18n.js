@@ -310,6 +310,11 @@
           writeCookie(SITE_COOKIE, targetLocale);
           writeCookie(PENDING_COOKIE, targetLocale, 7 * 86400);
           try { localStorage.setItem(STORAGE_KEY, targetLocale + ':' + Date.now()); } catch (err) { /* ignore */ }
+          try {
+            if (window.SF_SITE && window.SF_SITE.metrika && typeof window.ym === 'function') {
+              window.ym(window.SF_SITE.metrika, 'reachGoal', 'locale_switch', { from: state.locale, to: targetLocale });
+            }
+          } catch (err) { /* ignore */ }
         }
         var href = link.getAttribute('href');
         if (href && (location.search || location.hash)) {
@@ -475,6 +480,120 @@
     document.body.appendChild(bar);
   }
 
+  function maybeInitDebugMode() {
+    var active = false;
+    try {
+      var sp = new URLSearchParams(location.search);
+      if (sp.get('i18n_debug') === '1') {
+        sessionStorage.setItem('sf-i18n-debug', '1');
+        active = true;
+      } else if (sp.get('i18n_debug') === '0') {
+        sessionStorage.removeItem('sf-i18n-debug');
+        active = false;
+      } else {
+        active = sessionStorage.getItem('sf-i18n-debug') === '1';
+      }
+    } catch (e) { return; }
+    if (!active) return;
+
+    function scan() {
+      var translated = 0;
+      var untranslated = 0;
+      var cyr = /[А-Яа-яЁё]{3,}/;
+      var skipTags = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, CODE: 1, PRE: 1, SVG: 1 };
+      document.querySelectorAll('.sf-i18n-untranslated').forEach(function (el) {
+        el.classList.remove('sf-i18n-untranslated');
+      });
+      if (state.locale !== 'ru' && document.body) {
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        var node;
+        while ((node = walker.nextNode())) {
+          var parent = node.parentElement;
+          if (!parent || skipTags[parent.tagName] || parent.closest('[data-no-translate], .sf-i18n-debug-bar')) continue;
+          var txt = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+          if (txt.length < 3) continue;
+          if (cyr.test(txt)) {
+            untranslated++;
+            parent.classList.add('sf-i18n-untranslated');
+            parent.setAttribute('data-sf-untranslated', txt.slice(0, 80));
+            if (!parent.getAttribute('title')) {
+              parent.setAttribute('title', SfI18n.t('debug.hintUntranslated', null, 'Нет перевода — Alt+клик откроет редактор'));
+            }
+          } else {
+            translated++;
+          }
+        }
+      }
+
+      var bar = document.getElementById('sf-i18n-debug-bar');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'sf-i18n-debug-bar';
+        bar.className = 'sf-i18n-debug-bar';
+        bar.setAttribute('data-no-translate', '');
+        document.body.appendChild(bar);
+        document.addEventListener('click', function (ev) {
+          if (!ev.altKey) return;
+          var target = ev.target && ev.target.closest ? ev.target.closest('.sf-i18n-untranslated') : null;
+          if (!target) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          var q = target.getAttribute('data-sf-untranslated') || '';
+          window.open('/app.html#/translations?q=' + encodeURIComponent(q) + '&locales=' + encodeURIComponent(state.locale), '_blank');
+        }, true);
+      }
+      bar.innerHTML = '<strong>' + SfI18n.t('debug.badge', null, 'Режим отладки i18n') + '</strong>'
+        + '<span>' + SfI18n.t('debug.stats', { locale: state.locale.toUpperCase(), translated: translated, untranslated: untranslated }) + '</span>'
+        + '<a href="/app.html#/translations?locales=' + encodeURIComponent(state.locale === 'ru' ? 'en' : state.locale) + '" target="_blank">'
+        + SfI18n.t('debug.openEditor', null, 'Открыть переводы') + '</a>'
+        + '<button type="button" id="sf-i18n-debug-exit">' + SfI18n.t('debug.exit', null, 'Выйти') + '</button>';
+      var exitBtn = document.getElementById('sf-i18n-debug-exit');
+      if (exitBtn) {
+        exitBtn.onclick = function () {
+          try { sessionStorage.removeItem('sf-i18n-debug'); } catch (e) { /* ignore */ }
+          document.querySelectorAll('.sf-i18n-untranslated').forEach(function (el) { el.classList.remove('sf-i18n-untranslated'); });
+          bar.remove();
+        };
+      }
+    }
+
+    setTimeout(scan, 400);
+    window.addEventListener('hashchange', function () { setTimeout(scan, 500); });
+  }
+
+  function enhanceCabinetBillingCurrency() {
+    if (state.mode !== 'cabinet') return;
+    fetchRates().then(function (data) {
+      if (!data || !data.available || !data.perRub) return;
+      function decorate() {
+        var billing = document.getElementById('billing-page') || document.querySelector('[data-page="billing"]');
+        if (!billing) return;
+        billing.querySelectorAll('[data-plan-rub], .billing-price, .plan-price').forEach(function (el) {
+          var prev = el.querySelector('.sf-price-approx');
+          if (prev) prev.remove();
+          if (state.currency === 'RUB') return;
+          var rawRub = el.dataset.sfRub !== undefined
+            ? Number(el.dataset.sfRub)
+            : Number((el.textContent || '').replace(/[\s\u00a0]/g, '').replace(/[^\d.]/g, ''));
+          if (isFinite(rawRub) && rawRub > 0) {
+            el.dataset.sfRub = String(rawRub);
+            var approx = estimateFromRub(rawRub, state.currency);
+            if (approx) {
+              var s = document.createElement('span');
+              s.className = 'sf-price-approx';
+              s.setAttribute('data-no-translate', '');
+              s.textContent = approx;
+              el.appendChild(s);
+            }
+          }
+        });
+      }
+      decorate();
+      window.addEventListener('hashchange', function () { setTimeout(decorate, 300); });
+      SfI18n.onChange(decorate);
+    });
+  }
+
   function syncPersonalSelects() {
     state.personalSelects.forEach(function (sel) {
       if (!sel || !sel.isConnected) return;
@@ -580,6 +699,7 @@
         bindPublicSwitchers();
         enhancePublicPricing();
         maybeShowLanguageBanner();
+        maybeInitDebugMode();
         state.readyPromise = Promise.resolve();
         return state.readyPromise;
       }
@@ -594,6 +714,8 @@
             ensureObserver();
           }
         }
+        enhanceCabinetBillingCurrency();
+        maybeInitDebugMode();
         emitChange();
       });
 
@@ -687,6 +809,79 @@
         SfI18n.setUserLocale(next).catch(function () {
           select.value = state.locale;
           select.disabled = false;
+        });
+      });
+      return select;
+    },
+
+    /** Монтирует `<select>` выбора валюты отображения в профиле кабинета. */
+    mountCurrencySelect(container, opts) {
+      var el = typeof container === 'string' ? document.getElementById(container) : container;
+      if (!el) return null;
+      var o = opts || {};
+      el.setAttribute('data-no-translate', '');
+      el.innerHTML = '';
+
+      var wrap = document.createElement('div');
+      wrap.className = o.className || 'sf-lang-select-wrap';
+      var label = document.createElement('label');
+      label.className = 'sf-lang-select-label';
+      var selectId = o.id || 'sf-currency-pref-select';
+      label.setAttribute('for', selectId);
+      label.textContent = o.label || SfI18n.t('currency.profileTitle', null, 'Валюта отображения');
+
+      var select = document.createElement('select');
+      select.id = selectId;
+      select.className = 'sf-lang-select';
+      select.setAttribute('aria-label', label.textContent);
+
+      var autoOpt = document.createElement('option');
+      autoOpt.value = 'AUTO';
+      autoOpt.textContent = SfI18n.t('currency.auto', null, 'Авто (по языку)');
+      select.appendChild(autoOpt);
+
+      CURRENCIES.forEach(function (code) {
+        var opt = document.createElement('option');
+        opt.value = code;
+        opt.textContent = code + ' (' + currencySymbol(state.locale, code) + ')';
+        select.appendChild(opt);
+      });
+      select.value = o.current && CURRENCIES.indexOf(o.current) !== -1 ? o.current : 'AUTO';
+      if (o.current && CURRENCIES.indexOf(o.current) !== -1) {
+        state.currency = o.current;
+      }
+
+      var hint = document.createElement('p');
+      hint.className = 'card-subtitle';
+      hint.style.margin = '6px 0 0';
+      hint.textContent = SfI18n.t('currency.profileSubtitle', null, 'Ориентировочный пересчёт тарифов и сводок по курсу ЦБ РФ. Суммы накладных для 1С не меняются.');
+
+      wrap.appendChild(label);
+      wrap.appendChild(select);
+      el.appendChild(wrap);
+      el.appendChild(hint);
+
+      select.addEventListener('change', function () {
+        var val = select.value;
+        var hasKey = false;
+        try { hasKey = Boolean(window.App && window.App.apiKey); } catch (e) { hasKey = false; }
+        var p = hasKey
+          ? window.App.apiJson('/profile/currency', { method: 'PATCH', body: { currency: val === 'AUTO' ? null : val } })
+          : Promise.resolve();
+        p.then(function () {
+          if (val !== 'AUTO') {
+            SfI18n.setCurrency(val);
+          } else {
+            writeCookie(CURRENCY_COOKIE, '', -1);
+            emitChange();
+          }
+          if (window.App && window.App.notify) {
+            window.App.notify(SfI18n.t('currency.saved', null, 'Валюта отображения сохранена'), 'success');
+          }
+        }).catch(function () {
+          if (window.App && window.App.notify) {
+            window.App.notify(SfI18n.t('language.saveFailed', null, 'Не удалось сохранить'), 'error');
+          }
         });
       });
       return select;

@@ -486,6 +486,41 @@ export function localizePublicHtml(opts: LocalizePublicHtmlOptions): string {
     if (minWord && minWord !== 'мин') {
       html = html.replace(/(<\/b>\s*)мин(\s*·)/g, `$1${escapeHtmlText(minWord)}$2`);
     }
+
+    // Локализованные OG-картинки (SVG → Sharp PNG на сервере)
+    let ogUrl = `${siteUrl}/og/${locale}/landing.png`;
+    if (opts.scope.startsWith('blog.')) {
+      ogUrl = `${siteUrl}/og/${locale}/blog/${opts.scope.slice('blog.'.length)}.png`;
+    } else if (opts.scope.startsWith('regional.')) {
+      ogUrl = `${siteUrl}/og/${locale}/solutions-${opts.scope.slice('regional.'.length)}.png`;
+    }
+    html = html.replace(
+      /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:image" content="${escapeHtmlAttr(ogUrl)}">`,
+    );
+    html = html.replace(
+      /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:image" content="${escapeHtmlAttr(ogUrl)}">`,
+    );
+
+    // Локализованная RSS-лента, субтитры видеообзора и печатная листовка
+    html = html.replace(
+      /(<link\s+rel="alternate"\s+type="application\/rss\+xml"[^>]*\bhref=")[^"]*(")/i,
+      `$1${escapeHtmlAttr(`${siteUrl}${localizedHref('/blog/rss.xml', locale)}`)}$2`,
+    );
+    html = html.replace(
+      /<track\b([^>]*)\bsrc="\/promo\/scanflow-overview\.vtt(?:\?[^"]*)?"([^>]*)>/i,
+      (_m, before: string, after: string) => {
+        const mergedAttrs = `${before}${after}`
+          .replace(/\bsrclang="[^"]*"/i, `srclang="${locale}"`)
+          .replace(/\blabel="[^"]*"/i, `label="${escapeHtmlAttr(LOCALE_NAMES[locale])}"`);
+        return `<track src="/promo/scanflow-overview.${locale}.vtt"${mergedAttrs}>`;
+      },
+    );
+    html = html.replace(
+      /(<a\s+class="overview__leaflet"\s+href=")\/promo\/scanflow-leaflet\.pdf(?:\?[^"]*)?(")/i,
+      `$1/promo/scanflow-leaflet.${locale}.html$2`,
+    );
   }
 
   // 2. <html lang="...">
@@ -547,10 +582,14 @@ export function localizePublicHtml(opts: LocalizePublicHtmlOptions): string {
   const langLabel = opts.clientMessages?.['language.label'] || 'Язык';
   const headerSwitcher = renderLanguageSwitcherHtml(locale, opts.basePath, hidden, 'header', langLabel);
   if (headerSwitcher && !html.includes('data-sf-lang-switch')) {
-    html = html.replace(
-      /(<div class="header-actions">)/i,
-      `$1\n        ${headerSwitcher}`,
-    );
+    if (/<div class="header-actions">/i.test(html)) {
+      html = html.replace(
+        /(<div class="header-actions">)/i,
+        `$1\n        ${headerSwitcher}`,
+      );
+    } else if (/<\/nav>/i.test(html)) {
+      html = html.replace(/(<\/nav>)/i, `${headerSwitcher}\n      $1`);
+    }
     const footerSwitcher = renderLanguageSwitcherHtml(locale, opts.basePath, hidden, 'footer', langLabel);
     html = html.replace(
       /(<div class="footer-bottom">[\s\S]*?)(<\/div>)/i,

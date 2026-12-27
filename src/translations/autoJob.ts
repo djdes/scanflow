@@ -17,6 +17,8 @@ export interface AutoJobState {
   done: number;
   rejected: number;
   rejectedKeys: string[];
+  queue: TargetLocale[];
+  autoPublish: boolean;
   consecutiveFailures: number;
   stopRequested: boolean;
   retrying: boolean;
@@ -42,6 +44,8 @@ export function parseAutoJobState(raw: string | null | undefined): AutoJobState 
       done: Number(p.done ?? 0),
       rejected: Number(p.rejected ?? 0),
       rejectedKeys: Array.isArray(p.rejectedKeys) ? p.rejectedKeys.filter((k): k is string => typeof k === 'string').slice(0, 50) : [],
+      queue: Array.isArray(p.queue) ? p.queue.filter((l): l is TargetLocale => isTargetLocale(l)) : [],
+      autoPublish: Boolean(p.autoPublish),
       consecutiveFailures: Number(p.consecutiveFailures ?? 0),
       stopRequested: Boolean(p.stopRequested),
       retrying: Boolean(p.retrying),
@@ -79,6 +83,8 @@ export function createRunningJob(input: {
   total: number;
   startedBy: number | null;
   startedByName: string | null;
+  queue?: TargetLocale[];
+  autoPublish?: boolean;
   now?: Date;
 }): AutoJobState {
   const ts = (input.now ?? new Date()).toISOString();
@@ -90,6 +96,8 @@ export function createRunningJob(input: {
     done: 0,
     rejected: 0,
     rejectedKeys: [],
+    queue: input.queue ? [...input.queue] : [],
+    autoPublish: Boolean(input.autoPublish),
     consecutiveFailures: 0,
     stopRequested: false,
     retrying: false,
