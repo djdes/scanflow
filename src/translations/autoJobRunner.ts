@@ -112,7 +112,9 @@ async function maybeAutoPublishLocale(locale: TargetLocale, actor: { id: number 
   }
 }
 
-async function finishJob(id: string, status: 'done' | 'stopped' | 'failed', errorCode: AutoJobErrorCode | null): Promise<AutoJobState | null> {
+async function finishJob(
+  id: string, status: 'done' | 'stopped' | 'failed', errorCode: AutoJobErrorCode | null, published = false,
+): Promise<AutoJobState | null> {
   const finished = await patchJob(id, (cur) => ({
     ...cur,
     status: cur.stopRequested ? 'stopped' : status,
@@ -121,7 +123,7 @@ async function finishJob(id: string, status: 'done' | 'stopped' | 'failed', erro
     retrying: false,
     finishedAt: new Date().toISOString(),
   }));
-  if (finished?.status === 'done' && finished.autoPublish) {
+  if (finished?.status === 'done' && finished.autoPublish && !published) {
     await maybeAutoPublishLocale(finished.locale, { id: finished.startedBy, name: finished.startedByName });
   }
   if (finished && (finished.status === 'done' || finished.status === 'failed')) {
@@ -138,7 +140,7 @@ export async function startLanguageJob(input: {
   autoPublish?: boolean;
 }): Promise<{ ok: true; job: AutoJobState } | { ok: false; code: 'ai_not_configured' | 'job_running' | 'nothing_to_translate' }> {
   const aiCheck = await isAiConfiguredForTranslations();
-  if (!aiCheck.ok) return { ok: false, code: 'ai_not_configured' };
+  if (!aiCheck.ok && (!aiCheck.retryAtMs || !aiCheck.engine)) return { ok: false, code: 'ai_not_configured' };
 
   const missing = await listMissingKeys(input.locale);
   if (missing.length === 0) return { ok: false, code: 'nothing_to_translate' };
@@ -151,6 +153,8 @@ export async function startLanguageJob(input: {
     }
     const nextJob = createRunningJob({
       id: jobId,
+      engine: aiCheck.engine,
+      retryAtMs: aiCheck.ok ? null : aiCheck.retryAtMs,
       locale: input.locale,
       total: missing.length,
       startedBy: input.startedBy,
@@ -163,7 +167,6 @@ export async function startLanguageJob(input: {
 
   if (!created) return { ok: false, code: 'job_running' };
 
-  activeJobId = jobId;
   writeTranslationAudit({
     userId: input.startedBy,
     userName: input.startedByName,
@@ -172,22 +175,58 @@ export async function startLanguageJob(input: {
     details: {
       locale: input.locale,
       total: missing.length,
+      retryAtMs: created.retryAtMs,
       queue: input.queue ?? [],
       autoPublish: Boolean(input.autoPublish),
       automatic: true,
     },
   }).catch(() => {});
 
+  if (created.status === 'running') launchWorker(created, missing);
+  return { ok: true, job: created };
+}
+
+function launchWorker(job: AutoJobState, missing: string[]): void {
+  activeJobId = job.id;
   setImmediate(() => {
-    runJobLoop(jobId, input.locale, missing).catch((err) => {
-      logger.error('auto-translate job crashed', { jobId, locale: input.locale, error: (err as Error).message });
-      finishJob(jobId, 'failed', 'internal').catch(() => {});
+    runJobLoop(job.id, job.locale, missing, job.done).catch(async (err) => {
+      logger.error('auto-translate job crashed', { jobId: job.id, error: (err as Error).message });
+      await finishJob(job.id, 'failed', 'internal').catch(() => {});
     }).finally(() => {
-      if (activeJobId === jobId) activeJobId = null;
+      if (activeJobId === job.id) activeJobId = null;
     });
   });
+}
 
-  return { ok: true, job: created };
+/** Продолжает только уже запущенное задание. CAS исключает захват двумя процессами
+ * и запуск после отмены. Новый id при восстановлении обрывает запоздавший старый воркер. */
+export async function resumePendingTranslation(now: Date = new Date()): Promise<boolean> {
+  const job = await readAutoJob();
+  if (!job || job.stopRequested || !job.engine || activeJobId === job.id) return false;
+  const due = job.status === 'waiting' && job.retryAtMs !== null && job.retryAtMs <= now.getTime();
+  if (!due && !isJobStale(job, now.getTime())) return false;
+
+  // Перечитываем остаток: за время ожидания могли появиться ручные переводы.
+  const missing = await listMissingKeys(job.locale);
+  const resumed = await updatePlatformSetting<AutoJobState | null>(AUTO_JOB_SETTING, (raw) => {
+    const cur = parseAutoJobState(raw);
+    if (!cur || cur.id !== job.id || cur.status !== job.status || cur.stopRequested || cur.updatedAt !== job.updatedAt) {
+      return { next: raw ?? '', result: null };
+    }
+    const next = createRunningJob({
+      ...cur,
+      id: due ? cur.id : crypto.randomBytes(8).toString('hex'),
+      retryAtMs: null,
+      total: cur.done + missing.length,
+      now,
+    });
+    next.done = cur.done;
+    return { next: JSON.stringify(next), result: next };
+  });
+  if (!resumed) return false;
+  launchWorker(resumed, missing);
+  logger.info('auto-translate resumed', { jobId: resumed.id, locale: resumed.locale, remaining: missing.length });
+  return true;
 }
 
 /** Запускает последовательный перевод нескольких языков (например, всех индексируемых). */
@@ -222,11 +261,12 @@ export async function stopLanguageJob(actor?: { id: number | null; name: string 
   const updated = await updatePlatformSetting(AUTO_JOB_SETTING, (raw) => {
     const cur = parseAutoJobState(raw);
     if (!cur) return { next: raw ?? '', result: null };
-    if (cur.status !== 'running') return { next: raw ?? '', result: cur };
-    if (isJobStale(cur) || activeJobId !== cur.id) {
+    if (cur.status !== 'running' && cur.status !== 'waiting') return { next: raw ?? '', result: cur };
+    if (cur.status === 'waiting' || isJobStale(cur) || activeJobId !== cur.id) {
       const stopped: AutoJobState = {
         ...cur,
         status: 'stopped',
+        retryAtMs: null,
         stopRequested: true,
         retrying: false,
         updatedAt: new Date().toISOString(),
@@ -253,14 +293,30 @@ export async function stopLanguageJob(actor?: { id: number | null; name: string 
   return updated;
 }
 
-async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): Promise<void> {
+async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[], alreadyDone = 0): Promise<void> {
   const base = getBaseCatalog();
   const heartbeat = setInterval(() => {
     patchJob(jobId, (c) => c).catch(() => {});
   }, AUTO_JOB_HEARTBEAT_MS);
 
   let batchesDone = 0;
-  let totalDone = 0;
+  // Если осталось больше пятой части каталога, порог 80% ещё недостижим.
+  // После этого проверяем реальную готовность после каждой записанной пачки.
+  const maxMissing = Math.floor(Object.keys(base).length / 5);
+  let published = false;
+  async function snapshotProgress(checkPublication: boolean): Promise<void> {
+    try {
+      await refreshTranslationSnapshot(locale);
+      if (!checkPublication || published) return;
+      const owner = await readAutoJob();
+      if (owner?.id !== jobId || owner.stopRequested || owner.locale !== locale || !isJobLive(owner)) return;
+      published = await maybeAutoPublishLocale(locale, { id: owner.startedBy, name: owner.startedByName });
+    } catch (error) {
+      logger.warn('auto-translate snapshot refresh failed', { locale, error: (error as Error).message });
+    }
+  }
+
+  let totalDone = alreadyDone;
   let totalRejected = 0;
   const rejectedKeys: string[] = [];
   const pushRejected = (keysList: readonly string[]) => {
@@ -300,7 +356,7 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
       }
 
       try {
-        const res = await translateBatchWithAi(locale, items);
+        const res = await translateBatchWithAi(locale, items, state.engine);
         const acceptedEntries = Object.entries(res.accepted).map(([key, value]) => ({
           key,
           value,
@@ -331,7 +387,7 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
         batchesDone++;
         offset += slice.length;
 
-        await patchJob(jobId, (c) => ({
+        const progress = await patchJob(jobId, (c) => ({
           ...c,
           done: totalDone,
           rejected: totalRejected,
@@ -340,10 +396,31 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
           retrying: false,
         }));
 
-        if (batchesDone % 10 === 0) {
-          await refreshTranslationSnapshot(locale).catch(() => {});
+        const checkPublication = progress?.autoPublish && !progress.stopRequested && !published
+          && offset < keys.length && keys.length - offset + totalRejected <= maxMissing;
+        if (checkPublication || batchesDone % 10 === 0) {
+          await snapshotProgress(Boolean(checkPublication));
         }
       } catch (err) {
+        if (err instanceof AiUnavailableError && err.reason === 'rate_limited' && err.retryAtMs && err.retryAtMs > Date.now()) {
+          const retryAtMs = err.retryAtMs;
+          const paused = await patchJob(jobId, (cur) => ({
+            ...cur,
+            engine: cur.engine ?? err.engine,
+            status: cur.stopRequested ? 'stopped' : 'waiting',
+            finishedAt: cur.stopRequested ? new Date().toISOString() : null,
+            retryAtMs: cur.stopRequested ? null : retryAtMs,
+            done: totalDone,
+            rejected: totalRejected,
+            consecutiveFailures: 0,
+            retrying: false,
+          }));
+          if (paused) {
+            await snapshotProgress(paused.status === 'waiting' && paused.autoPublish);
+            logger.info('auto-translate paused', { jobId, locale, retryAtMs: paused.retryAtMs });
+          }
+          return;
+        }
         if (err instanceof AiUnavailableError && (err.reason === 'not_connected' || err.reason === 'reauth_required')) {
           await patchJob(jobId, (c) => ({ ...c, done: totalDone, rejected: totalRejected }));
           await finishJob(jobId, 'failed', 'ai_not_configured');
@@ -386,6 +463,7 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
       }
       const next = await patchJob(jobId, (c) => c.stopRequested ? c : createRunningJob({
         id: jobId,
+        engine: current.engine,
         locale: nextLocale,
         total: missing.length,
         queue: current.queue.slice(index + 1),
@@ -395,13 +473,13 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
       }));
       if (!next) return;
       if (next.stopRequested) break;
-      if (current.autoPublish) {
+      if (current.autoPublish && !published) {
         await maybeAutoPublishLocale(locale, { id: current.startedBy, name: current.startedByName });
       }
       await notifyAdminJobFinished({ ...current, status: 'done' });
       return runJobLoop(jobId, nextLocale, missing);
     }
-    await finishJob(jobId, 'done', null);
+    await finishJob(jobId, 'done', null, published);
   } finally {
     clearInterval(heartbeat);
   }

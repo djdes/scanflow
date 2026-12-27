@@ -1,5 +1,6 @@
 import { aiEngineState, resolveAiTarget } from '../ai/engine';
 import { AiUnavailableError } from '../ai/errors';
+import type { AiEngine } from '../ai/types';
 import { aiText } from '../ai/gateway';
 import { FORMAT_LOCALES, type TargetLocale } from '../i18n/locales';
 import { argumentsMatch, MAX_TRANSLATION_LENGTH } from './catalog';
@@ -173,11 +174,18 @@ export function parseAutoTranslateReply(
   return { accepted, rejected };
 }
 
-export async function isAiConfiguredForTranslations(): Promise<{ ok: true } | { ok: false; detail: string }> {
+export async function isAiConfiguredForTranslations(): Promise<
+  { ok: true; engine: AiEngine } | { ok: false; detail: string; engine?: AiEngine; retryAtMs?: number }
+> {
   try {
-    const state = await aiEngineState();
-    if (!state.available) return { ok: false, detail: state.text };
-    return { ok: true };
+    // Без явного target проверяется диспетчер накладных. Переводы идут через aiText напрямую.
+    const state = await aiEngineState(await resolveAiTarget());
+    if (!state.available) {
+      const retryAtMs = state.reason === 'rate_limited' && state.retryAtMs && state.retryAtMs > Date.now()
+        ? state.retryAtMs : undefined;
+      return { ok: false, detail: state.text, engine: state.engine, retryAtMs };
+    }
+    return { ok: true, engine: state.engine };
   } catch (err) {
     return { ok: false, detail: (err as Error).message };
   }
@@ -187,9 +195,13 @@ export async function isAiConfiguredForTranslations(): Promise<{ ok: true } | { 
 export async function translateBatchWithAi(
   locale: TargetLocale,
   items: readonly AutoTranslateItem[],
+  expectedEngine?: AiEngine | null,
 ): Promise<AutoTranslateResult> {
   if (items.length === 0) return { accepted: {}, rejected: [] };
   const target = await resolveAiTarget();
+  if (expectedEngine && expectedEngine !== target.engine) {
+    throw new AiUnavailableError('not_connected', null, 'Движок перевода изменился', expectedEngine);
+  }
   const state = await aiEngineState(target);
   if (!state.available) {
     throw new AiUnavailableError(state.reason ?? 'not_connected', state.retryAtMs, state.text, target.engine);

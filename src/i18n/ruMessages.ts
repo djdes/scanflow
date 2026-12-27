@@ -502,6 +502,7 @@ export const RU_MESSAGES: Readonly<Record<string, string>> = {
   'translationEditor.languages.jobFailed': '{language}: ошибка на {done} из {total}.',
   'translationEditor.languages.jobDone': '{language}: готово — записано {done}, отклонено {rejected}',
   'translationEditor.languages.jobStopping': 'Останавливаем после текущей пачки…',
+  'translationEditor.languages.jobWaitingQuota': '{language} · {done} из {total}. Лимит ChatGPT исчерпан. Перевод продолжится после {reset} МСК.',
   'translationEditor.languages.jobRetrying': 'Повторяем пачку…',
   'translationEditor.languages.jobRejected': 'Отклонено: {count}',
   'translationEditor.languages.continue': 'Продолжить',

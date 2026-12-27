@@ -6,16 +6,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeTestDb, resetDb } from '../helpers/db';
-import { readAutoJob, startBatchLanguageJob, stopLanguageJob } from '../../src/translations/autoJobRunner';
+import { AiUnavailableError } from '../../src/ai/errors';
+import { tickNightlyTranslation } from '../../src/translations/nightlyRunner';
+import { readAutoJob, resumePendingTranslation, startBatchLanguageJob, stopLanguageJob } from '../../src/translations/autoJobRunner';
 import { listLanguageStats, noteTranslationWrite, upsertManualOverride, writeAutomaticRows } from '../../src/translations/store';
 import { readHiddenLocalesSnapshot, readTranslationOverridesSnapshot } from '../../src/translations/snapshots';
 import { setLocaleVisibility } from '../../src/translations/editorService';
-import { translateBatchWithAi } from '../../src/translations/autoTranslate';
+import { isAiConfiguredForTranslations, translateBatchWithAi } from '../../src/translations/autoTranslate';
 import { TARGET_LOCALES } from '../../src/i18n/locales';
 
 vi.mock('../../src/translations/autoTranslate', () => ({
   AUTO_TRANSLATE_BATCH: 30,
-  isAiConfiguredForTranslations: async () => ({ ok: true }),
+  isAiConfiguredForTranslations: vi.fn(),
   translateBatchWithAi: vi.fn(),
 }));
 vi.mock('../../src/notifications/telegram/telegramClient', () => ({ sendMessage: vi.fn() }));
@@ -38,6 +40,7 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('очередь п�
     await resetDb();
     noteTranslationWrite();
     translate.mockReset();
+    vi.mocked(isAiConfiguredForTranslations).mockReset().mockResolvedValue({ ok: true, engine: 'gpt' });
   });
   afterAll(async () => {
     await closeTestDb();
@@ -63,6 +66,61 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('очередь п�
     expect(saved.body.results[3]).toMatchObject({ ok: false, code: 'argument_mismatch' });
     expect(readTranslationOverridesSnapshot('pl')).toEqual({ a: 'Jeden', b: 'Dwa' });
     expect(readTranslationOverridesSnapshot('de')).toEqual({ a: 'Eins' });
+  });
+
+  it('ждёт лимит без вызовов ИИ и возобновляет весь пакет один раз даже при выключенном ночном переводе', async () => {
+    const retryAtMs = Date.now() + 6 * 86400_000;
+    vi.mocked(isAiConfiguredForTranslations).mockResolvedValueOnce({
+      ok: false, engine: 'gpt', detail: 'quota', retryAtMs,
+    });
+    const batch = { ...started, locales: ['en', 'uz', 'kk', 'be', 'de', 'pl'] as const };
+    const result = await startBatchLanguageJob({ ...batch, locales: [...batch.locales] });
+    expect(result).toMatchObject({ ok: true, job: { status: 'waiting', retryAtMs, engine: 'gpt', autoPublish: true } });
+    expect(await startBatchLanguageJob({ ...started, locales: ['de'] })).toMatchObject({ ok: false, code: 'job_running' });
+    await tickNightlyTranslation(new Date(retryAtMs - 1));
+    expect(translate).not.toHaveBeenCalled();
+    await upsertManualOverride({ locale: 'en', key: 'a', value: 'One', sourceRu: 'Один', userId: 1 });
+    translate.mockImplementation(async (locale, items) => ({
+      accepted: Object.fromEntries(items.map(i => [i.key, locale + i.key])), rejected: [],
+    }));
+    const due = new Date(retryAtMs);
+    await Promise.all([tickNightlyTranslation(due), tickNightlyTranslation(due)]);
+    await vi.waitFor(async () => expect((await readAutoJob())?.status).toBe('done'), { timeout: 10000 });
+    expect(translate.mock.calls.map(args => args[0])).toEqual(batch.locales);
+    expect(translate.mock.calls.every(args => args[2] === 'gpt')).toBe(true);
+    expect(translate.mock.calls[0][1].map(item => item.key)).not.toContain('a');
+    expect(readTranslationOverridesSnapshot('en').a).toBe('One');
+    expect(readHiddenLocalesSnapshot()).toEqual(TARGET_LOCALES.filter(l => !batch.locales.some(code => code === l)));
+  });
+
+  it('при 429 в работе сохраняет очередь, а отмена снимает ожидание навсегда', async () => {
+    const retryAtMs = Date.now() + 120000;
+    translate.mockRejectedValueOnce(new AiUnavailableError('rate_limited', retryAtMs));
+    await startBatchLanguageJob({ ...started, locales: ['kk', 'pl'] });
+    await vi.waitFor(async () => expect(await readAutoJob()).toMatchObject({
+      status: 'waiting', locale: 'kk', retryAtMs, queue: ['pl'], autoPublish: true, consecutiveFailures: 0,
+    }), { timeout: 5000 });
+    expect(await stopLanguageJob()).toMatchObject({ status: 'stopped', retryAtMs: null });
+    expect(await resumePendingTranslation(new Date(retryAtMs + 1000))).toBe(false);
+    expect(translate).toHaveBeenCalledTimes(1);
+  });
+
+  it('открывает готовый на 80% язык, даже если на оставшейся строке пришёл лимит', async () => {
+    await writeAutomaticRows('pl', [
+      { key: 'a', value: 'Jeden', sourceRu: 'Один' },
+      { key: 'b', value: 'Dwa', sourceRu: 'Два' },
+      { key: 'c', value: 'Trzy', sourceRu: 'Три' },
+      { key: 'd', value: 'Cztery', sourceRu: 'Четыре' },
+    ]);
+    await setLocaleVisibility('pl', false, actor);
+    translate.mockRejectedValueOnce(new AiUnavailableError('rate_limited', Date.now() + 120000));
+    await startBatchLanguageJob({ ...started, locales: ['pl', 'de'] });
+    await vi.waitFor(async () => {
+      expect(await readAutoJob()).toMatchObject({ status: 'waiting', locale: 'pl', queue: ['de'] });
+      expect(readHiddenLocalesSnapshot()).not.toContain('pl');
+    }, { timeout: 5000 });
+    expect(readHiddenLocalesSnapshot()).toContain('de');
+    expect(readTranslationOverridesSnapshot('pl').c).toBe('Trzy');
   });
 
   it('держит очередь до последнего языка, включает с 80% и сохраняет ручные правки', async () => {

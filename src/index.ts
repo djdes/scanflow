@@ -86,7 +86,7 @@ async function main(): Promise<void> {
       .catch(err => logger.error('scheduled 1C catalog MCP sync failed', { error: (err as Error).message }));
   });
 
-  // Ночной автоперевод интерфейса и публичных страниц (23:00–07:00 МСК, если включён в #/translations).
+  // Продолжение одобренной очереди после лимита и ночной автоперевод (23:00–07:00 МСК, если включён).
   cron.schedule('*/5 * * * *', () => {
     tickNightlyTranslation()
       .catch(err => logger.error('nightly auto-translate tick failed', { error: (err as Error).message }));

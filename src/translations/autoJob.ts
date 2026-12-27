@@ -1,3 +1,4 @@
+import type { AiEngine } from '../ai/types';
 import { isTargetLocale, type TargetLocale } from '../i18n/locales';
 
 export const AUTO_JOB_SETTING = 'i18n.auto_translate_job';
@@ -6,13 +7,16 @@ export const AUTO_JOB_HEARTBEAT_MS = 20_000;
 export const AUTO_JOB_MAX_FAILURES = 5;
 export const AUTO_JOB_BACKOFF_MS = [15_000, 30_000, 60_000, 120_000] as const;
 
-export type AutoJobStatus = 'running' | 'done' | 'stopped' | 'failed';
+export type AutoJobStatus = 'waiting' | 'running' | 'done' | 'stopped' | 'failed';
 export type AutoJobErrorCode = 'ai_not_configured' | 'ai_failed' | 'ai_bad_replies' | 'internal';
 
 export interface AutoJobState {
   id: string;
   locale: TargetLocale;
   status: AutoJobStatus;
+  /** Не менять движок без согласия при возобновлении. У старых заданий не задан. */
+  engine: AiEngine | null;
+  retryAtMs: number | null;
   total: number;
   done: number;
   rejected: number;
@@ -35,11 +39,17 @@ export function parseAutoJobState(raw: string | null | undefined): AutoJobState 
   try {
     const p = JSON.parse(raw) as Partial<AutoJobState>;
     if (!p || typeof p.id !== 'string' || !isTargetLocale(p.locale)) return null;
-    if (!['running', 'done', 'stopped', 'failed'].includes(String(p.status))) return null;
+    if (!['waiting', 'running', 'done', 'stopped', 'failed'].includes(String(p.status))) return null;
+    const retryAtMs = typeof p.retryAtMs === 'number' && Number.isFinite(p.retryAtMs) && p.retryAtMs > 0
+      && p.retryAtMs <= 8.64e15 ? p.retryAtMs : null;
+    const engine = p.engine === 'gpt' || p.engine === 'claude' ? p.engine : null;
+    if (p.status === 'waiting' && (!retryAtMs || !engine)) return null;
     return {
       id: p.id,
       locale: p.locale,
       status: p.status as AutoJobStatus,
+      engine,
+      retryAtMs: p.status === 'waiting' ? retryAtMs : null,
       total: Number(p.total ?? 0),
       done: Number(p.done ?? 0),
       rejected: Number(p.rejected ?? 0),
@@ -69,7 +79,7 @@ export function isJobStale(job: AutoJobState, nowMs: number = Date.now()): boole
 }
 
 export function isJobLive(job: AutoJobState | null, nowMs: number = Date.now()): boolean {
-  return Boolean(job && job.status === 'running' && !isJobStale(job, nowMs));
+  return job?.status === 'waiting' || Boolean(job && job.status === 'running' && !isJobStale(job, nowMs));
 }
 
 export function backoffDelayMs(consecutiveFailures: number): number {
@@ -86,12 +96,16 @@ export function createRunningJob(input: {
   queue?: TargetLocale[];
   autoPublish?: boolean;
   now?: Date;
+  engine?: AiEngine | null;
+  retryAtMs?: number | null;
 }): AutoJobState {
   const ts = (input.now ?? new Date()).toISOString();
   return {
     id: input.id,
     locale: input.locale,
-    status: 'running',
+    status: input.retryAtMs ? 'waiting' : 'running',
+    engine: input.engine ?? null,
+    retryAtMs: input.retryAtMs ?? null,
     total: input.total,
     done: 0,
     rejected: 0,

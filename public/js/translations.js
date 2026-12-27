@@ -157,10 +157,14 @@
     return out;
   }
 
+  function jobActive(job) {
+    return job && (job.status === 'waiting' || (job.status === 'running' && !job.stale));
+  }
+
   function schedulePoll() {
     clearTimeout(state.pollTimer);
-    if (state.active && state.job && state.job.status === 'running' && !state.job.stale) {
-      state.pollTimer = setTimeout(pollJob, POLL_MS);
+    if (state.active && jobActive(state.job)) {
+      state.pollTimer = setTimeout(pollJob, state.job.status === 'waiting' ? 60000 : POLL_MS);
     }
   }
 
@@ -169,7 +173,7 @@
       var res = await App.apiJson('/translations/auto');
       var previous = state.job;
       state.job = res.job || null;
-      if (!state.job || state.job.status !== 'running' || state.job.locale !== previous?.locale) {
+      if (!jobActive(state.job) || state.job.status !== previous?.status || state.job.locale !== previous?.locale) {
         if (state.modal) state.refreshOnClose = true;
         else await fetchList(true);
       }
@@ -410,6 +414,7 @@
     try {
       var data = await App.apiJson('/translations/auto', { method: 'DELETE' });
       state.job = data.job || null;
+      schedulePoll();
       render();
     } catch (err) {
       App.notify(errText(err.body && err.body.error || 'generic'), 'error');
@@ -568,18 +573,25 @@
   function renderJobBanner() {
     var job = state.job;
     if (!job) return '';
-    if (job.status !== 'running' && job.id && job.id === state.dismissedJobId) return '';
+    if (!jobActive(job) && job.id && job.id === state.dismissedJobId) return '';
     var name = langName(job.locale);
     var pct = job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0;
     var cls = 'tr-job-bar';
     var msg = '';
     var actions = '';
 
-    if (job.status === 'running' && !job.stale) {
+    if (jobActive(job)) {
       cls += ' is-running';
-      msg = job.stopRequested
-        ? tr('translationEditor.languages.jobStopping')
-        : (job.retrying ? tr('translationEditor.languages.jobRetrying') : tr('translationEditor.languages.jobRunning', { language: name, done: job.done, total: job.total }));
+      if (job.status === 'waiting') {
+        var reset = new Date(job.retryAtMs).toLocaleString(window.SfI18n.format, {
+          timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+        });
+        msg = tr('translationEditor.languages.jobWaitingQuota', { language: name, done: job.done, total: job.total, reset: reset });
+      } else {
+        msg = job.stopRequested
+          ? tr('translationEditor.languages.jobStopping')
+          : (job.retrying ? tr('translationEditor.languages.jobRetrying') : tr('translationEditor.languages.jobRunning', { language: name, done: job.done, total: job.total }));
+      }
       if (state.actor.canManageLanguages && !job.stopRequested) {
         actions = '<button type="button" class="btn btn-outline btn-sm" data-tr-act="job-stop">' + esc(tr('translationEditor.actions.stop')) + '</button>';
       }
@@ -626,7 +638,7 @@
       hidden: hiddenCount,
     });
     var canManage = state.actor.canManageLanguages;
-    var jobLive = state.job && state.job.status === 'running' && !state.job.stale;
+    var jobLive = jobActive(state.job);
 
     var cards = state.languages.map(function (lang) {
       var isRu = lang.locale === 'ru';
