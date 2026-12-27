@@ -52,6 +52,14 @@
       const usernameEl = document.getElementById('profile-password-username');
       if (usernameEl) usernameEl.value = data.username || '';
       this.renderUnits(data);
+      if (window.SfI18n) {
+        if (data.locale) window.SfI18n.syncFromUser(data.locale);
+        window.SfI18n.mountPersonalSelect('profile-lang-slot', { id: 'profile-lang-select' });
+      }
+      if (typeof App !== 'undefined') {
+        App.canEditTranslations = Boolean(data.can_edit_translations);
+        App.canManageLanguages = Boolean(data.can_manage_languages);
+      }
       this.loadOnecStatus();
       ProductAssistantSettings.load();
     },

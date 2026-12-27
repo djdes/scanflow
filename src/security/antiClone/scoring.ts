@@ -32,6 +32,7 @@ const SECTION_GROUP: Record<string, string> = {
   users: 'settings',
   webhook: 'settings',
   debug: 'settings',
+  translations: 'settings',
   push: 'profile',
   auth: 'profile',
   'product-assistant': 'profile',

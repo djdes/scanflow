@@ -23,6 +23,8 @@ declare global {
         tariff_plan?: string;
         tariff_limit?: number | null;
         tariff_expires_at?: string | null;
+        locale?: string | null;
+        can_edit_translations?: boolean;
       };
     }
   }
@@ -64,6 +66,8 @@ export async function apiKeyAuth(req: Request, res: Response, next: NextFunction
       tariff_plan: user.tariff_plan,
       tariff_limit: user.tariff_limit,
       tariff_expires_at: user.tariff_expires_at,
+      locale: user.locale ?? null,
+      can_edit_translations: Boolean(user.can_edit_translations),
     };
     // Ordinary browser sessions only; integrations and internal calls pass untouched.
     if (await antiCloneGuard(req, res)) return;
@@ -121,6 +125,8 @@ export async function apiKeyAuthQueryAllowed(req: Request, res: Response, next: 
     tariff_plan: user.tariff_plan,
     tariff_limit: user.tariff_limit,
     tariff_expires_at: user.tariff_expires_at,
+    locale: user.locale ?? null,
+    can_edit_translations: Boolean(user.can_edit_translations),
   };
   next();
 }

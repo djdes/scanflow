@@ -16,8 +16,19 @@ import {
   buildLegalMarkdown,
   buildLlmsFullTxt,
   ensureMainContentId,
+  htmlProseToMarkdown,
   injectMarkdownAlternateLink,
 } from './promoMarkdown';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/locales';
+import { localizePublicHtml } from '../i18n/htmlLocalizer';
+import { localizedHref } from '../i18n/siteLocale';
+import {
+  getMergedCatalog,
+  hiddenLocalesStamp,
+  localeOverridesStamp,
+  pickClientMessages,
+  readHiddenLocalesSnapshot,
+} from '../translations/snapshots';
 
 const SITE = 'https://scanflow.ru';
 const DATASET_NAME = 'promo-bundle';
@@ -26,7 +37,7 @@ const DATASET_NAME = 'promo-bundle';
  * (новое поле, новая вставка в <head>), иначе снимок, собранный прежним кодом
  * при тех же файлах public/, отдавался бы и дальше.
  */
-const BUNDLE_FORMAT = 4; // 4: видеообзор и листовка в llms.txt; 3: sitemap без «сегодня» в lastmod
+const BUNDLE_FORMAT = 5; // 5: hreflang sitemap и локализация; 4: видеообзор и листовка в llms.txt; 3: sitemap без «сегодня» в lastmod
 
 export interface ScanflowPromoBundle {
   landingHtml: string;
@@ -312,4 +323,118 @@ export function refreshPromoBundle(
   const sig = computePromoSourceSignature(publicDir, env);
   const fresh = buildPromoBundleFromDiskSources(publicDir, env);
   return writePromoBundleAtomicSync(fresh, sig, cacheDir);
+}
+
+export type LocalizedPageSpec =
+  | { kind: 'landing' }
+  | { kind: 'blogIndex' }
+  | { kind: 'article'; slug: string }
+  | { kind: 'legal'; slug: LegalPage };
+
+const LOCALIZED_CACHE_LIMIT = 48;
+const localizedPageCache = new Map<string, string>();
+
+export function clearLocalizedPageCache(): void {
+  localizedPageCache.clear();
+}
+
+function setLocalizedCache(key: string, value: string): void {
+  if (localizedPageCache.size >= LOCALIZED_CACHE_LIMIT) {
+    const oldest = localizedPageCache.keys().next().value;
+    if (oldest !== undefined) localizedPageCache.delete(oldest);
+  }
+  localizedPageCache.set(key, value);
+}
+
+function resolvePageInputs(bundle: ScanflowPromoBundle, spec: LocalizedPageSpec): {
+  html: string;
+  markdown: string;
+  scope: string;
+  basePath: string;
+} | null {
+  if (spec.kind === 'landing') {
+    return { html: bundle.landingHtml, markdown: bundle.landingMarkdown, scope: 'landing', basePath: '/' };
+  }
+  if (spec.kind === 'blogIndex') {
+    return { html: bundle.blogIndexHtml, markdown: bundle.blogIndexMarkdown, scope: 'blogIndex', basePath: '/blog' };
+  }
+  if (spec.kind === 'article') {
+    const entry = bundle.articlesBySlug[spec.slug];
+    if (!entry) return null;
+    return { html: entry.html, markdown: entry.markdown, scope: `blog.${spec.slug}`, basePath: `/blog/${spec.slug}` };
+  }
+  const legal = bundle.legalBySlug[spec.slug];
+  if (!legal) return null;
+  return { html: legal.html, markdown: legal.markdown, scope: `legal.${spec.slug}`, basePath: `/${spec.slug}` };
+}
+
+/**
+ * Рендерит локализованную публичную HTML-страницу из прогретых снимков на диске (0 SQL).
+ * Для `ru` применяются только безопасные переопределения `ru` (если есть) + hreflang и переключатель языков.
+ */
+export function renderLocalizedPublicPage(
+  spec: LocalizedPageSpec,
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { html: string; canonicalUrl: string; basePath: string } | null {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const bundle = readOrBuildPromoBundle(publicDir, dir, env);
+  const resolved = resolvePageInputs(bundle, spec);
+  if (!resolved) return null;
+
+  const sig = computePromoSourceSignature(publicDir, env);
+  const ovStamp = localeOverridesStamp(locale, dir);
+  const hidStamp = hiddenLocalesStamp(dir);
+  const cacheKey = `${dir}::${sig}::${spec.kind}::${'slug' in spec ? spec.slug : ''}::${locale}::${ovStamp}::${hidStamp}`;
+  const canonicalUrl = `${SITE}${localizedHref(resolved.basePath, locale)}`;
+
+  const hit = localizedPageCache.get(cacheKey);
+  if (hit !== undefined) {
+    localizedPageCache.delete(cacheKey);
+    localizedPageCache.set(cacheKey, hit);
+    return { html: hit, canonicalUrl, basePath: resolved.basePath };
+  }
+
+  const merged = getMergedCatalog(locale, { publicDir, cacheDir: dir });
+  const hidden = readHiddenLocalesSnapshot(dir);
+  const clientMessages = pickClientMessages(merged);
+
+  const html = localizePublicHtml({
+    html: resolved.html,
+    scope: resolved.scope,
+    locale,
+    basePath: resolved.basePath,
+    siteUrl: SITE,
+    translations: merged,
+    hiddenLocales: hidden,
+    clientMessages,
+  });
+  setLocalizedCache(cacheKey, html);
+  return { html, canonicalUrl, basePath: resolved.basePath };
+}
+
+/** Возвращает локализованную Markdown-версию публичной страницы (0 SQL). */
+export function renderLocalizedPublicMarkdown(
+  spec: LocalizedPageSpec,
+  locale: Locale,
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { markdown: string; canonicalUrl: string } | null {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const bundle = readOrBuildPromoBundle(publicDir, dir, env);
+  const resolved = resolvePageInputs(bundle, spec);
+  if (!resolved) return null;
+
+  const canonicalUrl = `${SITE}${localizedHref(resolved.basePath, locale)}`;
+  if (locale === DEFAULT_LOCALE) {
+    return { markdown: resolved.markdown, canonicalUrl };
+  }
+  const page = renderLocalizedPublicPage(spec, locale, publicDir, dir, env);
+  if (!page) return null;
+  const prose = htmlProseToMarkdown(page.html);
+  const markdown = prose ? `${prose}\n\nCanonical URL: ${canonicalUrl}\n` : resolved.markdown;
+  return { markdown, canonicalUrl };
 }

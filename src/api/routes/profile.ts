@@ -11,8 +11,22 @@ import { hashPassword } from '../../auth/password';
 import { getEngineFlags } from '../../services/engineFlags';
 import { getCompanyAllKgSetting, setCompanyAllKg } from '../../services/companyUnits';
 import { isReservedEmail } from '../../auth/reservedIdentity';
+import { DEFAULT_LOCALE, isLocale } from '../../i18n/locales';
+import { PENDING_LOCALE_COOKIE, SITE_LOCALE_COOKIE } from '../../i18n/siteLocale';
 
 const router = Router();
+
+function setSiteLocaleCookie(req: Request, res: Response, locale: string): void {
+  const secure = req.secure || req.get('x-forwarded-proto') === 'https';
+  res.cookie(SITE_LOCALE_COOKIE, locale, {
+    maxAge: 365 * 24 * 60 * 60 * 1000,
+    sameSite: 'lax',
+    path: '/',
+    secure,
+    httpOnly: false,
+  });
+  res.clearCookie(PENDING_LOCALE_COOKIE, { path: '/' });
+}
 
 const EMAIL_RX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Валидация chat_id живёт в notifications/telegram/chatIds.ts — там же, где
@@ -46,13 +60,29 @@ router.get('/', async (req: Request, res: Response) => {
       // «Всё в кг» — настройка компании; units_all_kg_platform — общий выключатель админа.
       units_all_kg: await getCompanyAllKgSetting(req.user.id),
       units_all_kg_platform: (await getEngineFlags()).all_kg,
+      locale: req.user.locale && isLocale(req.user.locale) ? req.user.locale : DEFAULT_LOCALE,
+      can_edit_translations: Boolean(req.user.can_edit_translations),
+      can_manage_languages: req.user.role === 'admin' || Boolean(req.user.is_superadmin),
     },
   });
 });
 
+router.patch('/locale', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!req.user) { res.status(401).json({ error: 'Нужно войти заново' }); return; }
+  const locale = (req.body ?? {}).locale;
+  if (!isLocale(locale)) {
+    res.status(400).json({ error: 'Неизвестный язык' });
+    return;
+  }
+  await userRepo.setLocale(req.user.id, locale);
+  setSiteLocaleCookie(req, res, locale);
+  res.json({ data: { locale } });
+});
+
 router.patch('/', async (req: Request, res: Response) => {
   if (!req.user) { res.status(401).json({ error: 'Нужно войти заново' }); return; }
-  const { email, notify_mode, notify_events, telegram_chat_id, telegram_bot_token, units_all_kg } = req.body ?? {};
+  const { email, notify_mode, notify_events, telegram_chat_id, telegram_bot_token, units_all_kg, locale } = req.body ?? {};
 
   const userUpdate: Record<string, unknown> = {};
   const tgUpdate: { chat_id?: string | null; bot_token?: string | null } = {};
@@ -117,10 +147,13 @@ router.patch('/', async (req: Request, res: Response) => {
   if (units_all_kg !== undefined && typeof units_all_kg !== 'boolean') {
     res.status(400).json({ error: 'units_all_kg must be boolean' }); return;
   }
+  if (locale !== undefined && !isLocale(locale)) {
+    res.status(400).json({ error: 'Неизвестный язык' }); return;
+  }
   const hasUserUpdates = Object.keys(userUpdate).length > 0;
   const hasTgUpdates = Object.keys(tgUpdate).length > 0;
 
-  if (!hasUserUpdates && !hasTgUpdates && units_all_kg === undefined) {
+  if (!hasUserUpdates && !hasTgUpdates && units_all_kg === undefined && locale === undefined) {
     res.status(400).json({ error: 'Нечего сохранять' }); return;
   }
 
@@ -133,6 +166,10 @@ router.patch('/', async (req: Request, res: Response) => {
   if (typeof units_all_kg === 'boolean') {
     await setCompanyAllKg(req.user.id, units_all_kg);
     logger.info('Company units setting changed', { userId: req.user.id, units_all_kg });
+  }
+  if (isLocale(locale)) {
+    await userRepo.setLocale(req.user.id, locale);
+    setSiteLocaleCookie(req, res, locale);
   }
 
   // Return fresh state (same shape as GET)
@@ -148,6 +185,7 @@ router.patch('/', async (req: Request, res: Response) => {
       telegram_bot_token_set: !!tg?.bot_token,
       units_all_kg: await getCompanyAllKgSetting(req.user.id),
       units_all_kg_platform: (await getEngineFlags()).all_kg,
+      locale: isLocale(locale) ? locale : (req.user.locale && isLocale(req.user.locale) ? req.user.locale : DEFAULT_LOCALE),
     },
   });
 });

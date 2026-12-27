@@ -28,6 +28,10 @@ export interface User {
   email_verified_at?: string | null;
   /** Пароль из письма восстановления: вступает в силу после перехода по ссылке. */
   pending_password_hash?: string | null;
+  /** Личный язык интерфейса (код из src/i18n/locales.ts); null — по умолчанию (ru). */
+  locale?: string | null;
+  /** Право редактировать переводы интерфейса в админке. */
+  can_edit_translations?: number;
 }
 
 /** При смене адреса всё, что было выдано на старый (подтверждение, ссылка, отложенный
@@ -62,6 +66,8 @@ export interface AdminUserListItem {
   invoice_count: number;
   created_at: string;
   last_login_at: string | null;
+  locale: string | null;
+  can_edit_translations: boolean;
 }
 
 export interface UpdateUserFields {
@@ -80,6 +86,8 @@ export interface UpdateUserFields {
   telegram_chat_id?: string | null;
   telegram_bot_token?: string | null;
   sber_purpose_template?: string;
+  locale?: string | null;
+  can_edit_translations?: boolean;
 }
 
 export const userRepo = {
@@ -234,6 +242,14 @@ export const userRepo = {
       sets.push('sber_purpose_template = ?');
       vals.push(fields.sber_purpose_template);
     }
+    if (fields.locale !== undefined) {
+      sets.push('locale = ?');
+      vals.push(fields.locale);
+    }
+    if (fields.can_edit_translations !== undefined) {
+      sets.push('can_edit_translations = ?');
+      vals.push(fields.can_edit_translations ? 1 : 0);
+    }
     if (fields.password_hash !== undefined || fields.api_key !== undefined || fields.is_blocked === true) {
       sets.push('phone_login_hash = NULL', 'phone_login_expires_at = NULL');
     }
@@ -375,7 +391,8 @@ export const userRepo = {
                 u.is_superadmin, u.is_blocked,
                 u.tariff_plan, u.tariff_limit, u.tariff_expires_at,
                 u.units_all_kg, u.telegram_chat_id, u.telegram_bot_token,
-                u.sber_purpose_template, u.created_at, u.last_login_at,
+                u.sber_purpose_template, u.locale, u.can_edit_translations,
+                u.created_at, u.last_login_at,
                 (SELECT COUNT(*) FROM invoices i WHERE i.owner_user_id = u.id) AS invoice_count
            FROM users u
           ORDER BY u.id`
@@ -399,6 +416,33 @@ export const userRepo = {
       invoice_count: Number(r.invoice_count ?? 0),
       created_at: String(r.created_at),
       last_login_at: r.last_login_at != null ? String(r.last_login_at) : null,
+      locale: r.locale != null ? String(r.locale) : null,
+      can_edit_translations: Boolean(r.can_edit_translations),
+    }));
+  },
+
+  async setLocale(id: number, locale: string | null): Promise<void> {
+    await getDb().prepare('UPDATE users SET locale = ? WHERE id = ?').run(locale, id);
+  },
+
+  async setCanEditTranslations(id: number, enabled: boolean): Promise<void> {
+    await getDb().prepare('UPDATE users SET can_edit_translations = ? WHERE id = ?').run(enabled ? 1 : 0, id);
+  },
+
+  async listTranslators(): Promise<Array<{ id: number; username: string; email: string | null; company_name: string | null }>> {
+    const rows = await getDb()
+      .prepare(
+        `SELECT id, username, email, company_name
+           FROM users
+          WHERE can_edit_translations = 1
+          ORDER BY COALESCE(email, username), id`
+      )
+      .all<Record<string, unknown>>();
+    return rows.map(r => ({
+      id: Number(r.id),
+      username: String(r.username),
+      email: r.email != null ? String(r.email) : null,
+      company_name: r.company_name != null ? String(r.company_name) : null,
     }));
   },
 

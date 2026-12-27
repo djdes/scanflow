@@ -5,8 +5,10 @@ import {
   resolvePromoBundlePath,
   resolvePromoCacheDir,
 } from '../seo/promoCache';
+import { refreshAllTranslationSnapshots } from '../translations/snapshots';
+import { closeDb } from '../database/db';
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dir = resolvePromoCacheDir();
   const bundlePath = resolvePromoBundlePath(dir);
@@ -33,6 +35,20 @@ function main(): void {
   console.log(
     `[scanflow promo-cache] refreshed ${bundlePath} (${size} B, ${articlesCount} articles, ${Date.now() - t0} ms)`
   );
+
+  if (process.env.DB_NAME && process.env.DB_HOST) {
+    try {
+      await refreshAllTranslationSnapshots(dir);
+      console.log('[scanflow promo-cache] refreshed translation snapshots from DB');
+    } catch (err) {
+      console.warn('[scanflow promo-cache] skipped translation snapshots:', (err as Error).message);
+    } finally {
+      await closeDb().catch(() => {});
+    }
+  }
 }
 
-main();
+main().catch((err) => {
+  console.error('[scanflow promo-cache] failed:', err);
+  process.exit(1);
+});
