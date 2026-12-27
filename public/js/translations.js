@@ -7,6 +7,18 @@
   var MAX_LOCALES = 4;
   var AUTO_BATCH = 30;
   var POLL_MS = 4000;
+  var DISMISSED_JOB_KEY = 'sf-tr-dismissed-job';
+
+  function readDismissedJobId() {
+    try { return localStorage.getItem(DISMISSED_JOB_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function writeDismissedJobId(id) {
+    try {
+      if (id) localStorage.setItem(DISMISSED_JOB_KEY, id);
+      else localStorage.removeItem(DISMISSED_JOB_KEY);
+    } catch (e) { /* ignore */ }
+  }
 
   var state = {
     wired: false,
@@ -16,9 +28,11 @@
     hidden: [],
     nightly: false,
     job: null,
+    dismissedJobId: readDismissedJobId(),
     categories: [],
     translators: [],
     rows: [],
+    candidateCounts: {},
     total: 0,
     page: 1,
     totalPages: 1,
@@ -181,6 +195,7 @@
       state.job = data.job || null;
       state.categories = data.categories || [];
       state.rows = data.rows || [];
+      state.candidateCounts = data.candidateCounts || {};
       state.total = data.total || 0;
       state.page = data.page || 1;
       state.totalPages = data.totalPages || 1;
@@ -410,6 +425,7 @@
   function renderJobBanner() {
     var job = state.job;
     if (!job) return '';
+    if (job.status !== 'running' && job.id && job.id === state.dismissedJobId) return '';
     var name = langName(job.locale);
     var pct = job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0;
     var cls = 'tr-job-bar';
@@ -577,11 +593,10 @@
         + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="auto-stop">' + esc(tr('translationEditor.actions.stop')) + '</button>';
     } else {
       autoStrip = state.view.locales.map(function (loc) {
-        var missing = state.rows.filter(function (r) {
-          var c = r.cells[loc];
-          return c && !c.manual && (c.untranslated || (c.automatic && c.stale));
-        }).length;
-        return '<button type="button" class="btn btn-outline btn-sm" data-tr-act="auto-batch" data-locale="' + esc(loc) + '">'
+        var missing = Object.prototype.hasOwnProperty.call(state.candidateCounts, loc)
+          ? Number(state.candidateCounts[loc]) || 0
+          : 0;
+        return '<button type="button" class="btn btn-outline btn-sm" data-tr-act="auto-batch" data-locale="' + esc(loc) + '"' + (missing === 0 ? ' disabled' : '') + '>'
           + esc(tr('translationEditor.actions.autoBatch', { language: loc.toUpperCase(), count: missing }))
           + '</button>';
       }).join('');
@@ -793,6 +808,15 @@
     if (!root) return;
 
     root.addEventListener('click', function (e) {
+      if (e.target && e.target.id === 'tr-modal-wrap' && state.modal) {
+        closeModal();
+        return;
+      }
+      if (state.pickerOpen && !e.target.closest('.tr-picker')) {
+        state.pickerOpen = false;
+        render();
+        return;
+      }
       var editBtn = e.target.closest('[data-tr-edit]');
       if (editBtn) {
         openCellModal(Number(editBtn.dataset.trEdit), editBtn.dataset.locale);
@@ -832,7 +856,14 @@
       else if (act === 'whole-translate') confirmWholeTranslate(actBtn.dataset.locale);
       else if (act === 'job-stop') stopWholeTranslate();
       else if (act === 'job-continue') startWholeTranslate(actBtn.dataset.locale);
-      else if (act === 'job-dismiss') { state.job = null; render(); }
+      else if (act === 'job-dismiss') {
+        if (state.job && state.job.id) {
+          state.dismissedJobId = state.job.id;
+          writeDismissedJobId(state.job.id);
+        }
+        state.job = null;
+        render();
+      }
       else if (act === 'auto-batch') runBatchDrafts(actBtn.dataset.locale);
       else if (act === 'auto-stop') { state.autoRun.stop = true; render(); }
       else if (act === 'save-all') saveAllDrafts();

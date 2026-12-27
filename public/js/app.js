@@ -236,7 +236,7 @@ const App = {
     // строки формы растягиваются на весь экран и хуже читаются.
     // Ширину даёт CSS-класс, а не расчёт от 100vw: 100vw включает полосу
     // прокрутки, и блок вылезал бы за экран, добавляя горизонтальный скролл.
-    const wideRoute = !hash || hash === '#/' || hash.startsWith('#/invoices') || hash === '#/queue' || hash.startsWith('#/analytics');
+    const wideRoute = !hash || hash === '#/' || hash.startsWith('#/invoices') || hash === '#/queue' || hash.startsWith('#/analytics') || hash === '#/translations';
     document.getElementById('app-main')?.classList.toggle('main--wide', wideRoute);
     // Remove active tab
     document.querySelectorAll('nav a').forEach((a) => {

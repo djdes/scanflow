@@ -173,6 +173,15 @@ export async function listEntries(view: TranslationViewState) {
 
   matched.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.key.localeCompare(b.key)));
 
+  const candidateCounts: Record<string, number> = {};
+  for (const loc of view.locales) {
+    let count = 0;
+    for (const item of matched) {
+      if (isAutoCandidate(item.cells[loc])) count++;
+    }
+    candidateCounts[loc] = count;
+  }
+
   const total = matched.length;
   const totalPages = Math.max(1, Math.ceil(total / TRANSLATION_PAGE_SIZE));
   const page = Math.min(view.page, totalPages);
@@ -195,6 +204,7 @@ export async function listEntries(view: TranslationViewState) {
     pageSize: TRANSLATION_PAGE_SIZE,
     totalPages,
     window: pageWindow(page, totalPages),
+    candidateCounts,
   };
 }
 

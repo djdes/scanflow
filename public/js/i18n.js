@@ -330,32 +330,78 @@
     if (!pricing || state.locale === 'ru') return;
     fetchRates().then(function (data) {
       if (!data || !data.available || !data.perRub) return;
-      if (state.currency === 'RUB') return;
+      var container = pricing.querySelector('.container') || pricing;
+      var plans = pricing.querySelector('.plans');
       var priceEls = pricing.querySelectorAll('[data-plan-rub], .plan__price, .price-val');
-      priceEls.forEach(function (el) {
-        if (el.querySelector('.sf-price-approx')) return;
-        var rubAttr = el.getAttribute('data-plan-rub');
-        var rub = rubAttr ? Number(rubAttr) : NaN;
-        if (Number.isNaN(rub)) {
-          var m = (el.textContent || '').replace(/[\s\u00a0]/g, '').match(/(\d+(?:[.,]\d+)?)/);
-          rub = m ? Number(m[1].replace(',', '.')) : NaN;
-        }
-        if (!(rub > 0)) return;
-        var approx = estimateFromRub(rub, state.currency);
-        if (!approx) return;
-        var span = document.createElement('span');
-        span.className = 'sf-price-approx';
-        span.setAttribute('data-no-translate', '');
-        span.textContent = approx;
-        el.appendChild(span);
-      });
-      if (!pricing.querySelector('.sf-currency-bar')) {
-        var note = document.createElement('p');
-        note.className = 'sf-currency-bar';
-        note.setAttribute('data-no-translate', '');
-        note.textContent = SfI18n.t('currency.rateNotice', { date: data.date || '' });
-        pricing.appendChild(note);
+
+      function applyEstimates() {
+        priceEls.forEach(function (el) {
+          var prev = el.querySelector('.sf-price-approx');
+          if (prev) prev.remove();
+          var rub;
+          if (el.dataset.sfRub !== undefined) {
+            rub = Number(el.dataset.sfRub);
+          } else {
+            var rubAttr = el.getAttribute('data-plan-rub');
+            rub = rubAttr ? Number(rubAttr) : NaN;
+            if (Number.isNaN(rub)) {
+              var m = (el.textContent || '').replace(/[\s\u00a0]/g, '').match(/(\d+(?:[.,]\d+)?)/);
+              rub = m ? Number(m[1].replace(',', '.')) : NaN;
+            }
+            if (isFinite(rub)) el.dataset.sfRub = String(rub);
+          }
+          if (!(rub > 0) || state.currency === 'RUB') return;
+          var approx = estimateFromRub(rub, state.currency);
+          if (!approx) return;
+          var span = document.createElement('span');
+          span.className = 'sf-price-approx';
+          span.setAttribute('data-no-translate', '');
+          span.textContent = approx;
+          el.appendChild(span);
+        });
       }
+
+      function renderBar() {
+        var bar = container.querySelector('.sf-currency-bar');
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = 'sf-currency-bar';
+          bar.setAttribute('data-no-translate', '');
+          if (plans && plans.parentElement === container) {
+            container.insertBefore(bar, plans);
+          } else {
+            container.appendChild(bar);
+          }
+        }
+        bar.innerHTML = '';
+        var label = document.createElement('label');
+        label.appendChild(document.createTextNode(SfI18n.t('currency.label', null, 'Валюта показа') + ' '));
+        var select = document.createElement('select');
+        select.className = 'sf-currency-select';
+        select.setAttribute('aria-label', SfI18n.t('currency.label', null, 'Валюта показа'));
+        CURRENCIES.forEach(function (code) {
+          var opt = document.createElement('option');
+          opt.value = code;
+          opt.textContent = code;
+          if (code === state.currency) opt.selected = true;
+          select.appendChild(opt);
+        });
+        select.addEventListener('change', function () {
+          SfI18n.setCurrency(select.value);
+          renderBar();
+          applyEstimates();
+        });
+        label.appendChild(select);
+        bar.appendChild(label);
+        if (state.currency !== 'RUB') {
+          var note = document.createElement('span');
+          note.textContent = SfI18n.t('currency.rateNotice', { date: data.date || '' });
+          bar.appendChild(note);
+        }
+      }
+
+      renderBar();
+      applyEstimates();
     });
   }
 
