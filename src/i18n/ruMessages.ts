@@ -451,7 +451,7 @@ export const RU_MESSAGES: Readonly<Record<string, string>> = {
   'translationEditor.languagePicker.hint': 'Рядом с русским можно открыть от 1 до {max} языков.',
   'translationEditor.languages.title': 'Языки сайта',
   'translationEditor.languages.summary': '{total} языков · готово {ready} · скрыто {hidden}',
-  'translationEditor.languages.hint': 'Скрытый язык пропадает из переключателей, но его адреса /<код> и сохранённый выбор пользователей продолжают работать. Русский скрыть нельзя.',
+  'translationEditor.languages.hint': 'Скрытый язык исчезает из переключателей. Прямые ссылки (например, /en) и сохранённый выбор языка продолжают работать. Русский язык скрыть нельзя.',
   'translationEditor.languages.readOnly': 'Изменять видимость языков и запускать массовый перевод может только администратор.',
   'translationEditor.languages.autoNew': 'Автоперевод новых текстов ночью',
   'translationEditor.languages.autoNewHint': 'С 23:00 до 07:00 МСК сервер сам допереводит недостающие и устаревшие автоматические строки через ИИ-шлюз. Ручные правки не затрагиваются.',
