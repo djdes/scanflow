@@ -17,8 +17,7 @@ import { getBaseCatalog, getMergedCatalog, pickClientMessages, readHiddenLocales
 
 const router = Router();
 
-function buildTextMap(locale: Locale, merged: Readonly<Record<string, string>>, scope: string | undefined): Record<string, string> {
-  if (locale === DEFAULT_LOCALE) return {};
+function buildTextMap(merged: Readonly<Record<string, string>>, scope: string | undefined): Record<string, string> {
   const base = getBaseCatalog();
   const out: Record<string, string> = {};
   const allowedPrefixes = scope === 'mobile'
@@ -52,7 +51,8 @@ router.get('/bundle', (req: Request, res: Response) => {
   const scope = typeof req.query.scope === 'string' ? req.query.scope : undefined;
   const includeTextMap = req.query.textMap === '1';
 
-  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  // Сохранённая правка и видимость языков должны применяться при следующем открытии.
+  res.setHeader('Cache-Control', 'private, no-cache');
   res.json({
     locale,
     format: FORMAT_LOCALES[locale],
@@ -62,7 +62,7 @@ router.get('/bundle', (req: Request, res: Response) => {
     offered,
     names: Object.fromEntries(offered.map((c) => [c, LOCALE_NAMES[c]])),
     messages,
-    ...(includeTextMap ? { textMap: buildTextMap(locale, merged, scope) } : {}),
+    ...(includeTextMap ? { textMap: buildTextMap(merged, scope) } : {}),
   });
 });
 
@@ -78,7 +78,7 @@ router.get('/currency', async (req: Request, res: Response) => {
 
   const snapshot = await readCurrencyRates();
 
-  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  res.setHeader('Cache-Control', 'private, max-age=300');
   res.json({
     currency: selected,
     defaultCurrency: LOCALE_CURRENCY[locale],

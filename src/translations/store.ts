@@ -202,10 +202,13 @@ export interface LanguageStat {
   percent: number;
 }
 
-export async function listLanguageStats(baseCatalog?: FlatCatalog): Promise<LanguageStat[]> {
+export async function listLanguageStats(
+  baseCatalog?: FlatCatalog,
+  targets: readonly TargetLocale[] = TARGET_LOCALES,
+): Promise<LanguageStat[]> {
   const base = baseCatalog ?? getBaseCatalog();
   const allKeys = Object.keys(base);
-  const data = await loadRows([DEFAULT_LOCALE, ...TARGET_LOCALES]);
+  const data = await loadRows([DEFAULT_LOCALE, ...targets]);
   const ruRows = data.get(DEFAULT_LOCALE);
 
   const translatableKeys = allKeys.filter((k) => !nothingToTranslate(effectiveRussian(k, base, ruRows)));
@@ -223,7 +226,7 @@ export async function listLanguageStats(baseCatalog?: FlatCatalog): Promise<Lang
   };
 
   const out: LanguageStat[] = [ruStat];
-  for (const locale of TARGET_LOCALES) {
+  for (const locale of targets) {
     const rows = data.get(locale);
     let translated = 0;
     let missing = 0;
@@ -242,7 +245,7 @@ export async function listLanguageStats(baseCatalog?: FlatCatalog): Promise<Lang
         if (isStaleOverride(row, ru)) stale++;
       }
     }
-    const percent = total > 0 ? Math.floor((translated / total) * 100) : 100;
+    const percent = total > 0 ? Math.floor(((translated - stale) * 100) / total) : 100;
     out.push({ locale, total, translated, missing, stale, manual, automatic, percent });
   }
   return out;

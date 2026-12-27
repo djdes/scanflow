@@ -53,7 +53,7 @@
       if (usernameEl) usernameEl.value = data.username || '';
       this.renderUnits(data);
       if (window.SfI18n) {
-        if (data.locale) window.SfI18n.syncFromUser(data.locale);
+        await window.SfI18n.ready();
         window.SfI18n.mountPersonalSelect('profile-lang-slot', { id: 'profile-lang-select' });
         if (window.SfI18n.mountCurrencySelect) {
           window.SfI18n.mountCurrencySelect('profile-currency-slot', {

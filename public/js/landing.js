@@ -1370,13 +1370,17 @@
       banner.className = 'cookie';
       banner.setAttribute('role', 'region');
       banner.setAttribute('aria-label', 'Cookie');
-      banner.innerHTML = `<p class="cookie__title">${i18nT('landingJs.cookieTitle', null, 'Cookie для аналитики')}</p>`
-        + `<p>${i18nT('landingJs.cookieText', null, 'Яндекс Метрика помогает понять, какие разделы сайта полезны. Без вашего согласия счётчик не загружается.')} `
-        + `<a href="${window.SfI18n && window.SfI18n.locale !== 'ru' ? `/${window.SfI18n.locale}` : ''}/privacy#cookies">${i18nT('landingJs.cookieMore', null, 'Подробнее')}</a></p>`
+      banner.innerHTML = '<p class="cookie__title"></p><p><span></span> <a></a></p>'
         + '<div class="cookie__actions">'
-        + `<button type="button" class="btn btn--secondary" data-cookie="necessary">${i18nT('landingJs.cookieNecessary', null, 'Только необходимые')}</button>`
-        + `<button type="button" class="btn btn--primary" data-cookie="all">${i18nT('landingJs.cookieAccept', null, 'Принять')}</button>`
-        + '</div>';
+        + '<button type="button" class="btn btn--secondary" data-cookie="necessary"></button>'
+        + '<button type="button" class="btn btn--primary" data-cookie="all"></button></div>';
+      banner.querySelector('.cookie__title').textContent = i18nT('landingJs.cookieTitle', null, 'Cookie для аналитики');
+      banner.querySelector('span').textContent = i18nT('landingJs.cookieText', null, 'Яндекс Метрика помогает понять, какие разделы сайта полезны. Без вашего согласия счётчик не загружается.');
+      const prefix = window.SfI18n && window.SfI18n.locale !== 'ru' ? `/${window.SfI18n.locale}` : '';
+      banner.querySelector('a').href = `${prefix}/privacy#cookies`;
+      banner.querySelector('a').textContent = i18nT('landingJs.cookieMore', null, 'Подробнее');
+      banner.querySelector('[data-cookie="necessary"]').textContent = i18nT('landingJs.cookieNecessary', null, 'Только необходимые');
+      banner.querySelector('[data-cookie="all"]').textContent = i18nT('landingJs.cookieAccept', null, 'Принять');
       banner.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-cookie]');
         if (btn) decide(btn.dataset.cookie);

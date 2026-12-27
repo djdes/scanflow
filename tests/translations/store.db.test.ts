@@ -1,16 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { closeDb, initDb } from '../../src/database/db';
-import { cleanDb } from '../helpers/db';
+import { closeTestDb, resetDb } from '../helpers/db';
 import { deleteAutomaticOverrides, listLanguageStats, readPlatformSetting, updatePlatformSetting, writeAutomaticRows, upsertManualOverride } from '../../src/translations/store';
 
 describe.runIf((process.env.DB_NAME || '').includes('test'))('translations store DB integration', () => {
   beforeEach(async () => {
-    await initDb();
-    await cleanDb();
+    await resetDb();
   });
 
   afterAll(async () => {
-    await closeDb();
+    await closeTestDb();
   });
 
   it('never overwrites manual edits with automatic rows and deletes only automatic rows on reset', async () => {

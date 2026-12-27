@@ -2,7 +2,7 @@ import { aiEngineState, resolveAiTarget } from '../ai/engine';
 import { AiUnavailableError } from '../ai/errors';
 import { aiText } from '../ai/gateway';
 import { FORMAT_LOCALES, type TargetLocale } from '../i18n/locales';
-import { argumentsMatch } from './catalog';
+import { argumentsMatch, MAX_TRANSLATION_LENGTH } from './catalog';
 import {
   formatGlossaryForPrompt,
   glossaryAllowedCyrillicTerms,
@@ -151,7 +151,7 @@ export function parseAutoTranslateReply(
 
   for (const item of items) {
     const val = obj[item.key];
-    if (typeof val !== 'string' || !val.trim() || val.includes('\uFFFD')) {
+    if (typeof val !== 'string' || val.length > MAX_TRANSLATION_LENGTH || !val.trim() || val.includes('\uFFFD')) {
       rejected.push(item.key);
       continue;
     }

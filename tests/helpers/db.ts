@@ -130,6 +130,7 @@ export async function resetDb(): Promise<mysql.Pool> {
     'translation_overrides',
     'platform_settings',
     'translation_audit_log',
+    'translation_glossary',
   ];
   await pool.query('SET FOREIGN_KEY_CHECKS = 0');
   for (const t of tables) {

@@ -143,20 +143,28 @@
     return false;
   }
 
+  var lastTranslation = new WeakMap();
+
   function translateTextNode(node) {
     if (!node || node.nodeType !== 3 || !node.nodeValue || hasSkipAncestor(node)) return;
     var raw = node.nodeValue;
+    if (lastTranslation.get(node) === raw) return;
     var clean = normText(raw);
     if (!clean || !/[А-Яа-яЁё]/.test(clean)) return;
     var tr = state.textMap[clean];
     if (!tr || tr === clean) return;
     var lead = (raw.match(/^\s*/) || [''])[0];
     var trail = (raw.match(/\s*$/) || [''])[0];
+    lastTranslation.set(node, lead + tr + trail);
     node.nodeValue = lead + tr + trail;
   }
 
   function translateElementAttrs(el) {
-    if (!el || el.nodeType !== 1 || SKIP_TAGS[el.tagName] || hasSkipAncestor(el)) return;
+    if (!el || el.nodeType !== 1) return;
+    // У полей переводим только подписи, пользовательское содержимое не трогаем.
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+      if (el.hasAttribute('data-no-translate') || (el.parentElement && hasSkipAncestor(el.parentElement))) return;
+    } else if (hasSkipAncestor(el)) return;
     for (var i = 0; i < ATTRS.length; i++) {
       var attr = ATTRS[i];
       var val = el.getAttribute(attr);
@@ -167,8 +175,7 @@
   }
 
   function translateTree(root) {
-    if (!root || state.locale === 'ru' || !state.textMap) return;
-    if (!Object.keys(state.textMap).length) return;
+    if (!root || !state.hasTextMap) return;
     state.applying = true;
     try {
       if (root.nodeType === 3) {
@@ -190,7 +197,7 @@
   function ensureObserver() {
     if (state.observer || typeof MutationObserver === 'undefined' || !document.body) return;
     state.observer = new MutationObserver(function (mutations) {
-      if (state.applying || state.locale === 'ru') return;
+      if (state.applying || !state.hasTextMap) return;
       for (var i = 0; i < mutations.length; i++) {
         var m = mutations[i];
         if (m.type === 'childList') {
@@ -212,6 +219,7 @@
     state.names = bundle.names || { ru: 'Русский' };
     state.messages = bundle.messages || {};
     state.textMap = bundle.textMap || {};
+    state.hasTextMap = Object.keys(state.textMap).length > 0;
     document.documentElement.lang = state.locale;
     try {
       var savedCur = readCookie(CURRENCY_COOKIE);
@@ -464,11 +472,12 @@
     bar.className = 'sf-lang-suggest';
     bar.setAttribute('role', 'region');
     bar.setAttribute('data-no-translate', '');
-    bar.innerHTML = '<span>' + SfI18n.t('language.suggestText', { language: langName }, 'Переключить сайт на ' + langName + '?') + '</span>'
-      + '<div class="sf-lang-suggest__actions">'
-      + '<a class="sf-lang-suggest__go" href="' + targetHref + '">' + SfI18n.t('language.suggestSwitch', null, 'Перейти') + '</a>'
-      + '<button type="button" class="sf-lang-suggest__stay">' + SfI18n.t('language.suggestStay', null, 'Остаться на русском') + '</button>'
-      + '</div>';
+    bar.innerHTML = '<span></span><div class="sf-lang-suggest__actions">'
+      + '<a class="sf-lang-suggest__go"></a><button type="button" class="sf-lang-suggest__stay"></button></div>';
+    bar.querySelector('span').textContent = SfI18n.t('language.suggestText', { language: langName }, 'Переключить сайт на ' + langName + '?');
+    bar.querySelector('.sf-lang-suggest__go').href = targetHref;
+    bar.querySelector('.sf-lang-suggest__go').textContent = SfI18n.t('language.suggestSwitch', null, 'Перейти');
+    bar.querySelector('.sf-lang-suggest__stay').textContent = SfI18n.t('language.suggestStay', null, 'Остаться на русском');
     bar.querySelector('.sf-lang-suggest__go').addEventListener('click', function () {
       writeCookie(SITE_COOKIE, suggested);
       writeCookie(PENDING_COOKIE, suggested, 7 * 86400);
@@ -497,6 +506,7 @@
     if (!active) return;
 
     function scan() {
+      if (!active) return;
       var translated = 0;
       var untranslated = 0;
       var cyr = /[А-Яа-яЁё]{3,}/;
@@ -542,14 +552,17 @@
           window.open('/app.html#/translations?q=' + encodeURIComponent(q) + '&locales=' + encodeURIComponent(state.locale), '_blank');
         }, true);
       }
-      bar.innerHTML = '<strong>' + SfI18n.t('debug.badge', null, 'Режим отладки i18n') + '</strong>'
-        + '<span>' + SfI18n.t('debug.stats', { locale: state.locale.toUpperCase(), translated: translated, untranslated: untranslated }) + '</span>'
-        + '<a href="/app.html#/translations?locales=' + encodeURIComponent(state.locale === 'ru' ? 'en' : state.locale) + '" target="_blank">'
-        + SfI18n.t('debug.openEditor', null, 'Открыть переводы') + '</a>'
-        + '<button type="button" id="sf-i18n-debug-exit">' + SfI18n.t('debug.exit', null, 'Выйти') + '</button>';
+      bar.innerHTML = '<strong></strong><span></span><a target="_blank" rel="noopener"></a>'
+        + '<button type="button" id="sf-i18n-debug-exit"></button>';
+      bar.querySelector('strong').textContent = SfI18n.t('debug.badge', null, 'Режим отладки i18n');
+      bar.querySelector('span').textContent = SfI18n.t('debug.stats', { locale: state.locale.toUpperCase(), translated: translated, untranslated: untranslated });
+      bar.querySelector('a').href = '/app.html#/translations?locales=' + encodeURIComponent(state.locale === 'ru' ? 'en' : state.locale);
+      bar.querySelector('a').textContent = SfI18n.t('debug.openEditor', null, 'Открыть переводы');
       var exitBtn = document.getElementById('sf-i18n-debug-exit');
       if (exitBtn) {
+        exitBtn.textContent = SfI18n.t('debug.exit', null, 'Выйти');
         exitBtn.onclick = function () {
+          active = false;
           try { sessionStorage.removeItem('sf-i18n-debug'); } catch (e) { /* ignore */ }
           document.querySelectorAll('.sf-i18n-untranslated').forEach(function (el) { el.classList.remove('sf-i18n-untranslated'); });
           bar.remove();
@@ -595,6 +608,7 @@
   }
 
   function syncPersonalSelects() {
+    state.personalSelects = state.personalSelects.filter(function (sel) { return sel.isConnected; });
     state.personalSelects.forEach(function (sel) {
       if (!sel || !sel.isConnected) return;
       var wanted = state.offered || ['ru'];
@@ -684,6 +698,14 @@
       emitChange();
     },
 
+    updateOfferedLanguages(languages) {
+      var offered = languages.filter(function (l) { return l.visible || l.locale === state.locale || l.locale === 'ru'; });
+      if (!offered.length) return;
+      state.offered = offered.map(function (l) { return l.locale; });
+      state.names = Object.fromEntries(offered.map(function (l) { return [l.locale, l.name]; }));
+      syncPersonalSelects();
+    },
+
     onChange(fn) {
       if (typeof fn === 'function') state.listeners.push(fn);
     },
@@ -692,7 +714,7 @@
       return state.readyPromise || Promise.resolve();
     },
 
-    init(mode) {
+    init(mode, profile) {
       state.mode = mode || 'public';
       if (window.SF_I18N_BOOT && state.mode === 'public') {
         applyBundle(window.SF_I18N_BOOT);
@@ -704,12 +726,17 @@
         return state.readyPromise;
       }
 
-      var initialLocale = readCookie(SITE_COOKIE) || 'ru';
-      state.locale = initialLocale;
-      state.readyPromise = fetchBundle(initialLocale, state.mode).then(function (bundle) {
+      // Перевод DOM однонаправленный. Дожидаемся профиля до первого перевода,
+      // чтобы язык из cookie не подменил сохранённый выбор пользователя.
+      state.readyPromise = Promise.resolve(profile).catch(function () { return null; }).then(async function (res) {
+        var user = res && res.data;
+        var initialLocale = (user && user.locale) || readCookie(SITE_COOKIE) || 'ru';
+        if (user && user.locale) writeCookie(SITE_COOKIE, user.locale);
+        var bundle = await fetchBundle(initialLocale, state.mode);
         if (bundle) {
           applyBundle(bundle);
-          if (state.locale !== 'ru') {
+          if (user && CURRENCIES.indexOf(user.currency_pref) !== -1) state.currency = user.currency_pref;
+          if (state.hasTextMap) {
             translateTree(document.body);
             ensureObserver();
           }
@@ -739,7 +766,7 @@
       return fetchBundle(locale, state.mode).then(function (bundle) {
         if (!bundle) return;
         applyBundle(bundle);
-        if (state.locale !== 'ru') {
+        if (state.hasTextMap) {
           translateTree(document.body);
           ensureObserver();
         }
@@ -750,10 +777,6 @@
     /** Сохраняет выбор языка в аккаунт (если вошёл) + cookie, затем перезагружает страницу для чистого перевода. */
     setUserLocale(locale, opts) {
       var o = opts || {};
-      writeCookie(SITE_COOKIE, locale);
-      writeCookie(PENDING_COOKIE, locale, 7 * 86400);
-      try { localStorage.setItem(STORAGE_KEY, locale + ':' + Date.now()); } catch (e) { /* ignore */ }
-
       var hasKey = false;
       try { hasKey = Boolean(window.App && window.App.apiKey); } catch (e) { hasKey = false; }
       var savePromise = hasKey
@@ -761,6 +784,9 @@
         : Promise.resolve();
 
       return savePromise.then(function () {
+        writeCookie(SITE_COOKIE, locale);
+        writeCookie(PENDING_COOKIE, hasKey ? '' : locale, hasKey ? -1 : 7 * 86400);
+        try { localStorage.setItem(STORAGE_KEY, locale + ':' + Date.now()); } catch (e) { /* ignore */ }
         if (!o.noReload) {
           location.reload();
           return;
@@ -843,7 +869,7 @@
       CURRENCIES.forEach(function (code) {
         var opt = document.createElement('option');
         opt.value = code;
-        opt.textContent = code + ' (' + currencySymbol(state.locale, code) + ')';
+        opt.textContent = code + ' (' + currencySymbol(code) + ')';
         select.appendChild(opt);
       });
       select.value = o.current && CURRENCIES.indexOf(o.current) !== -1 ? o.current : 'AUTO';
@@ -872,6 +898,7 @@
           if (val !== 'AUTO') {
             SfI18n.setCurrency(val);
           } else {
+            state.currency = state.defaultCurrency;
             writeCookie(CURRENCY_COOKIE, '', -1);
             emitChange();
           }

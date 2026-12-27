@@ -558,20 +558,16 @@ const App = {
       if (typeof Upload !== 'undefined') Upload.init();
       if (typeof RecognitionQueue !== 'undefined') RecognitionQueue.refresh();
       window.UiGuard?.armTrap(this.apiKey);
+      const profile = this.apiJson('/profile');
       if (window.SfI18n) {
-        window.SfI18n.init('cabinet').then(() => {
+        window.SfI18n.init('cabinet', profile).then(() => {
           window.SfI18n.mountPersonalSelect('sidebar-lang-slot');
         });
       }
-      this.apiJson('/profile').then((res) => {
+      profile.then((res) => {
         const d = (res && res.data) || {};
         this.canEditTranslations = Boolean(d.can_edit_translations);
         this.canManageLanguages = Boolean(d.can_manage_languages);
-        if (window.SfI18n && d.locale) {
-          window.SfI18n.syncFromUser(d.locale).then(() => {
-            window.SfI18n.mountPersonalSelect('sidebar-lang-slot');
-          });
-        }
         const curHash = (window.location.hash || '').split('?')[0];
         if (curHash === '#/settings' || curHash === '#/translations' || curHash === '#/sber' || curHash === '#/integrations-log' || curHash.startsWith('#/operations/')) {
           this.activateNavTab(curHash === '#/translations' ? 'translations' : curHash.replace('#/', '').replace('operations/', 'ops-'));
@@ -708,6 +704,7 @@ const App = {
   }
 };
 
+window.App = App;
 document.addEventListener('DOMContentLoaded', () => App.init());
 
 // Выбор файла с русской подписью (.file-pick): родной <input type="file"> в браузере

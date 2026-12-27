@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { AiUnavailableError } from '../../ai/errors';
 import { userRepo } from '../../database/repositories/userRepo';
-import { isLocale, isTargetLocale, LANGUAGES, TARGET_LOCALES, type TargetLocale } from '../../i18n/locales';
+import { isLocale, isTargetLocale, LANGUAGES, TARGET_LOCALES, type Locale, type TargetLocale } from '../../i18n/locales';
 import { logger } from '../../utils/logger';
 import { readAutoJob, startBatchLanguageJob, startLanguageJob, stopLanguageJob } from '../../translations/autoJobRunner';
 import { deleteGlossaryTerm, listGlossary, upsertGlossaryTerm } from '../../translations/glossary';
@@ -23,7 +23,7 @@ import {
   setLocaleVisibility,
   setNightly,
 } from '../../translations/editorService';
-import { getBaseCatalog } from '../../translations/snapshots';
+import { getBaseCatalog, refreshTranslationSnapshot } from '../../translations/snapshots';
 import { loadRowsForKeys, writeTranslationAudit } from '../../translations/store';
 import { isTranslationFilter, parseTranslationView } from '../../translations/view';
 
@@ -148,24 +148,32 @@ router.put('/', async (req: Request, res: Response) => {
   const results: Array<{ ok: boolean; locale?: string; key?: string; action?: string; value?: string | null; code?: string; expected?: string }> = [];
   let savedCount = 0;
 
-  for (const item of batch) {
-    if (typeof item?.locale !== 'string' || typeof item?.key !== 'string' || typeof item?.value !== 'string') {
-      results.push({ ok: false, locale: item?.locale, key: item?.key, code: 'bad_request' });
-      continue;
+  // Один снимок на язык, в том числе если часть пачки уже записана до ошибки.
+  const changed = new Set<Locale>();
+  try {
+    for (const item of batch) {
+      if (typeof item?.locale !== 'string' || typeof item?.key !== 'string' || typeof item?.value !== 'string') {
+        results.push({ ok: false, locale: item?.locale, key: item?.key, code: 'bad_request' });
+        continue;
+      }
+      const r = await saveOverride({
+        locale: item.locale,
+        key: item.key,
+        value: item.value,
+        keep: Boolean(item.keep),
+        actor,
+        deferSnapshot: true,
+      });
+      if (r.ok) {
+        changed.add(r.locale);
+        savedCount++;
+        results.push(r);
+      } else {
+        results.push({ ok: false, locale: item.locale, key: item.key, code: r.code, expected: r.expected });
+      }
     }
-    const r = await saveOverride({
-      locale: item.locale,
-      key: item.key,
-      value: item.value,
-      keep: Boolean(item.keep),
-      actor,
-    });
-    if (r.ok) {
-      savedCount++;
-      results.push(r);
-    } else {
-      results.push({ ok: false, locale: item.locale, key: item.key, code: r.code, expected: r.expected });
-    }
+  } finally {
+    await Promise.all([...changed].map((locale) => refreshTranslationSnapshot(locale)));
   }
 
   if (batch.length === 1 && !results[0].ok) {
