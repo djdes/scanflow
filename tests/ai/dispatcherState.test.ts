@@ -27,6 +27,8 @@ vi.mock('../../src/database/repositories/chatgptConnectionRepo', () => ({
   },
 }));
 
+import { isAiConfiguredForTranslations, translateBatchWithAi } from '../../src/translations/autoTranslate';
+import { chatgptConnectionRepo } from '../../src/database/repositories/chatgptConnectionRepo';
 import { aiEngineState } from '../../src/ai/engine';
 
 describe('aiEngineState in dispatcher mode', () => {
@@ -45,6 +47,21 @@ describe('aiEngineState in dispatcher mode', () => {
       reason: null,
       text: 'Диспетчер Ralph (gpt-6.1-sol): подключено',
     });
+  });
+
+  it('checks the actual translation engine and exposes its quota despite a healthy dispatcher', async () => {
+    const retryAtMs = Date.now() + 86400000;
+    vi.mocked(chatgptConnectionRepo.get).mockResolvedValueOnce({
+      status: 'active', rateLimitedUntilMs: retryAtMs,
+    } as NonNullable<Awaited<ReturnType<typeof chatgptConnectionRepo.get>>>);
+    expect(await isAiConfiguredForTranslations()).toMatchObject({ ok: false, engine: 'gpt', retryAtMs });
+    expect(await isAiConfiguredForTranslations()).toMatchObject({ ok: false, engine: 'gpt', retryAtMs: undefined });
+  });
+
+  it('never sends queued GPT translations to a newly configured Claude engine', async () => {
+    h.analyzerConfig.mode = 'claude_api';
+    await expect(translateBatchWithAi('en', [{ key: 'a', ru: 'Один' }], 'gpt'))
+      .rejects.toMatchObject({ reason: 'not_connected', engine: 'gpt' });
   });
 
   it('reports available=false when ProjectsFlow token is missing', async () => {

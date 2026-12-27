@@ -7,7 +7,7 @@ import { buildCategories } from '../../src/translations/categories';
 import { highlightSegments, normalizeSearchText, pageWindow, searchRank } from '../../src/translations/search';
 import { isAutoCandidate, matchesFilter, parseTranslationView, translationViewSearch } from '../../src/translations/view';
 import { buildAutoTranslatePrompt, parseAutoTranslateReply, pluralCategories } from '../../src/translations/autoTranslate';
-import { backoffDelayMs, createRunningJob, isJobLive, isJobStale } from '../../src/translations/autoJob';
+import { backoffDelayMs, createRunningJob, isJobLive, isJobStale, parseAutoJobState } from '../../src/translations/autoJob';
 import { isLocaleDue, isNightInMoscow, markTried, NIGHTLY_RETRY_MS } from '../../src/translations/nightly';
 import { TARGET_LOCALES } from '../../src/i18n/locales';
 import { parseHiddenLocalesSetting, getMergedCatalog, writeHiddenLocalesSnapshot, readHiddenLocalesSnapshot, writeTranslationOverridesSnapshot } from '../../src/translations/snapshots';
@@ -78,6 +78,11 @@ describe('translations core helpers', () => {
     const job = createRunningJob({ id: 'j1', locale: 'en', total: 10, startedBy: 1, startedByName: 'admin', now: new Date('2026-12-27T00:00:00Z') });
     expect(isJobLive(job, Date.parse('2026-12-27T00:01:00Z'))).toBe(true);
     expect(isJobStale(job, Date.parse('2026-12-27T00:02:00Z'))).toBe(true);
+    const waiting = { ...job, engine: 'gpt', status: 'waiting', retryAtMs: Date.now() + 600000 };
+    expect(isJobLive(parseAutoJobState(JSON.stringify(waiting)))).toBe(true);
+    expect(parseAutoJobState(JSON.stringify({ ...waiting, retryAtMs: 0 }))).toBeNull();
+    expect(parseAutoJobState(JSON.stringify({ ...waiting, engine: undefined }))).toBeNull();
+    expect(parseAutoJobState(JSON.stringify({ ...job, engine: undefined }))).toMatchObject({ engine: null, status: 'running' });
     expect(backoffDelayMs(1)).toBe(15_000);
     expect(backoffDelayMs(10)).toBe(120_000);
 

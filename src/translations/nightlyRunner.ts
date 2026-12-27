@@ -1,7 +1,7 @@
 import { TARGET_LOCALES, type TargetLocale } from '../i18n/locales';
 import { logger } from '../utils/logger';
 import { isJobLive } from './autoJob';
-import { readAutoJob, startLanguageJob } from './autoJobRunner';
+import { readAutoJob, resumePendingTranslation, startLanguageJob } from './autoJobRunner';
 import { isAiConfiguredForTranslations } from './autoTranslate';
 import {
   isLocaleDue,
@@ -30,6 +30,8 @@ export async function setNightlyTranslation(enabled: boolean): Promise<boolean> 
  * автоперевод для первого языка с недостающими/устаревшими строками, если нет активной задачи.
  */
 export async function tickNightlyTranslation(now: Date = new Date()): Promise<TargetLocale | null> {
+  // Пауза уже одобренной очереди не зависит от включения ночного перевода новых строк.
+  if (await resumePendingTranslation(now)) return null;
   if (!isNightInMoscow(now)) return null;
   const state = parseNightlyState(await readPlatformSetting(NIGHTLY_SETTING));
   if (!state.enabled) return null;
