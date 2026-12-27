@@ -1,4 +1,5 @@
 import { Article } from './articles';
+import { REGIONAL_PAGES } from './regionalPages';
 import { LANGUAGES, LOCALES, type Locale } from '../i18n/locales';
 import { localizedHref, siteLanguageAlternates } from '../i18n/siteLocale';
 
@@ -66,6 +67,11 @@ export function buildSitemapXml(siteUrl: string, articles: Article[]): string {
     const lastmod = articleLastmod(a);
     for (const locale of indexedLocales) {
       pushLocalizedEntry(lines, base, `/blog/${a.slug}`, locale, 'monthly', '0.7', lastmod);
+    }
+  }
+  for (const page of REGIONAL_PAGES) {
+    for (const locale of indexedLocales) {
+      pushLocalizedEntry(lines, base, `/solutions/${page.slug}`, locale, 'monthly', '0.8');
     }
   }
   lines.push('</urlset>');

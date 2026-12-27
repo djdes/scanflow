@@ -1,9 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { AiUnavailableError } from '../../ai/errors';
 import { userRepo } from '../../database/repositories/userRepo';
-import { isLocale, isTargetLocale, type TargetLocale } from '../../i18n/locales';
+import { isLocale, isTargetLocale, LANGUAGES, TARGET_LOCALES, type TargetLocale } from '../../i18n/locales';
 import { logger } from '../../utils/logger';
-import { readAutoJob, startLanguageJob, stopLanguageJob } from '../../translations/autoJobRunner';
+import { readAutoJob, startBatchLanguageJob, startLanguageJob, stopLanguageJob } from '../../translations/autoJobRunner';
+import { deleteGlossaryTerm, listGlossary, upsertGlossaryTerm } from '../../translations/glossary';
+import { runLocaleQualityAudit } from '../../translations/qualityAudit';
 import { AUTO_TRANSLATE_BATCH, isAiConfiguredForTranslations, translateBatchWithAi } from '../../translations/autoTranslate';
 import {
   exportLocaleEntries,
@@ -299,15 +301,107 @@ router.get('/auto', async (req: Request, res: Response) => {
   });
 });
 
-// POST /api/translations/auto — либо фоновый перевод всего языка (whole: true, админ), либо черновики для пачки ключей.
+// GET /api/translations/glossary — список терминов глоссария.
+router.get('/glossary', async (req: Request, res: Response) => {
+  const actor = requireActor(req, res);
+  if (!actor) return;
+  const entries = await listGlossary({ bypassCache: true });
+  res.json({ entries });
+});
+
+// POST /api/translations/glossary — создать или обновить термин глоссария.
+router.post('/glossary', async (req: Request, res: Response) => {
+  const actor = requireActor(req, res);
+  if (!actor) return;
+  const body = (req.body ?? {}) as {
+    id?: number;
+    term?: string;
+    doNotTranslate?: boolean;
+    translations?: Record<string, string>;
+    note?: string | null;
+  };
+  const result = await upsertGlossaryTerm(
+    {
+      id: body.id,
+      term: body.term ?? '',
+      doNotTranslate: body.doNotTranslate,
+      translations: body.translations,
+      note: body.note,
+    },
+    actor,
+  );
+  if (!result.ok) {
+    res.status(errorStatus(result.code)).json({ error: result.code });
+    return;
+  }
+  const entries = await listGlossary({ bypassCache: true });
+  res.json({ ok: true, entry: result.entry, entries });
+});
+
+// DELETE /api/translations/glossary/:id — удалить термин глоссария (только админ).
+router.delete('/glossary/:id', async (req: Request, res: Response) => {
+  const actor = requireManager(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'bad_request' });
+    return;
+  }
+  const result = await deleteGlossaryTerm(id, actor);
+  const entries = await listGlossary({ bypassCache: true });
+  res.json({ ok: true, deleted: result.deleted, entries });
+});
+
+// GET /api/translations/audit?locale=xx — автоматический аудит качества переводов локали.
+router.get('/audit', async (req: Request, res: Response) => {
+  const actor = requireActor(req, res);
+  if (!actor) return;
+  const locale = typeof req.query.locale === 'string' ? req.query.locale : '';
+  if (!isTargetLocale(locale)) {
+    res.status(400).json({ error: 'unknown_locale' });
+    return;
+  }
+  const report = await runLocaleQualityAudit(locale);
+  res.json(report);
+});
+
+// POST /api/translations/auto — либо фоновый перевод всего языка / пачки языков (админ), либо черновики для пачки ключей.
 router.post('/auto', async (req: Request, res: Response) => {
   const actor = requireActor(req, res);
   if (!actor) return;
   const body = (req.body ?? {}) as {
     whole?: boolean;
+    batch?: 'indexed' | string[];
+    autoPublish?: boolean;
     locale?: string;
     keys?: string[];
   };
+
+  if (body.batch) {
+    if (!actor.canManageLanguages) {
+      res.status(403).json({ error: 'forbidden' });
+      return;
+    }
+    const locales: TargetLocale[] = body.batch === 'indexed'
+      ? TARGET_LOCALES.filter((l) => LANGUAGES[l].indexed)
+      : (Array.isArray(body.batch) ? body.batch.filter((l): l is TargetLocale => isTargetLocale(l)) : []);
+    if (locales.length === 0) {
+      res.status(400).json({ error: 'bad_request' });
+      return;
+    }
+    const started = await startBatchLanguageJob({
+      locales,
+      autoPublish: Boolean(body.autoPublish),
+      startedBy: actor.userId,
+      startedByName: actor.username,
+    });
+    if (!started.ok) {
+      res.status(errorStatus(started.code)).json({ error: started.code });
+      return;
+    }
+    res.status(202).json({ ok: true, job: started.job });
+    return;
+  }
 
   if (!isTargetLocale(body.locale)) {
     res.status(400).json({ error: 'unknown_locale' });
@@ -322,6 +416,7 @@ router.post('/auto', async (req: Request, res: Response) => {
     }
     const started = await startLanguageJob({
       locale,
+      autoPublish: Boolean(body.autoPublish),
       startedBy: actor.userId,
       startedByName: actor.username,
     });

@@ -3,18 +3,36 @@ import { AiUnavailableError } from '../ai/errors';
 import { aiText } from '../ai/gateway';
 import { FORMAT_LOCALES, type TargetLocale } from '../i18n/locales';
 import { argumentsMatch } from './catalog';
+import {
+  formatGlossaryForPrompt,
+  glossaryAllowedCyrillicTerms,
+  listGlossary,
+  type GlossaryEntry,
+} from './glossary';
 
 export const AUTO_TRANSLATE_BATCH = 30;
 const PLURAL_ORDER = ['zero', 'one', 'two', 'few', 'many', 'other'] as const;
 /** Языки, для которых кириллица в переводе является штатной письменностью. */
 export const CYRILLIC_LOCALES = new Set<TargetLocale>(['tg', 'ky', 'kk', 'be']);
 
-const ALLOWED_CYRILLIC_BRANDS = /(?:1С:УНФ|1С|ТОРГ-12|УПД|СберБизнес|Сбербанк|Сбер|ФНС|ИНН|КПП|БИК|ЭДО|МСК)/gi;
+const ALLOWED_CYRILLIC_BRANDS = /(?:1С:УНФ|1С|ТОРГ-12|УПД|СберБизнес|Сбербанк|Сбер|ФНС|ИНН|КПП|БИК|ЭДО|МСК|ЭСФ|БИН|ИИН|ЭТТН)/gi;
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 /** Для не-кириллических языков отклоняем ответ, в котором остались русские слова (≥3 букв). */
-export function hasUnexpectedCyrillic(locale: TargetLocale, text: string): boolean {
+export function hasUnexpectedCyrillic(
+  locale: TargetLocale,
+  text: string,
+  extraAllowed: readonly string[] = [],
+): boolean {
   if (CYRILLIC_LOCALES.has(locale)) return false;
-  const stripped = text.replace(ALLOWED_CYRILLIC_BRANDS, '');
+  let stripped = text.replace(ALLOWED_CYRILLIC_BRANDS, '');
+  for (const term of extraAllowed) {
+    if (!term) continue;
+    stripped = stripped.replace(new RegExp(escapeRegex(term), 'gi'), '');
+  }
   return /[А-Яа-яЁё]{3,}/.test(stripped);
 }
 
@@ -64,15 +82,11 @@ function markupSignature(text: string): string {
 export function buildAutoTranslatePrompt(
   locale: TargetLocale,
   items: readonly AutoTranslateItem[],
+  glossary?: readonly GlossaryEntry[],
 ): { system: string; user: string } {
   const cats = pluralCategories(locale).join(', ');
-  const system = [
-    'You are a professional UI and SaaS product translator for ScanFlow (a B2B invoice OCR and 1C integration platform).',
-    `Translate every Russian UI/content string into ${TARGET_NAMES[locale]}.`,
-    'Rules:',
-    '1. Return ONLY a valid JSON object mapping each exact input key to its translated string. No markdown fences, no commentary.',
-    '2. Keep brand and technical names unchanged: ScanFlow, 1C / 1С:УНФ, PDF, JPG, PNG, XML, OCR, Telegram, Sber / Sberbank, API, MCP, ROBOKASSA.',
-    '3. Domain glossary (keep terminology consistent across all strings):',
+  const dynamicGlossary = glossary && glossary.length > 0 ? formatGlossaryForPrompt(locale, glossary) : '';
+  const glossaryLines = dynamicGlossary || [
     '   - накладная -> invoice / delivery note (pick one consistent term for the target language)',
     '   - приходная накладная -> goods receipt / purchase invoice',
     '   - поставщик -> supplier',
@@ -82,6 +96,15 @@ export function buildAutoTranslatePrompt(
     '   - сверка сумм -> total verification',
     '   - пересчёт упаковок -> unit / pack conversion',
     '   - открытая бета -> open beta',
+  ].join('\n');
+  const system = [
+    'You are a professional UI and SaaS product translator for ScanFlow (a B2B invoice OCR and 1C integration platform).',
+    `Translate every Russian UI/content string into ${TARGET_NAMES[locale]}.`,
+    'Rules:',
+    '1. Return ONLY a valid JSON object mapping each exact input key to its translated string. No markdown fences, no commentary.',
+    '2. Keep brand and technical names unchanged: ScanFlow, 1C / 1С:УНФ, PDF, JPG, PNG, XML, OCR, Telegram, Sber / Sberbank, API, MCP, ROBOKASSA.',
+    '3. Domain glossary (keep terminology consistent across all strings):',
+    glossaryLines,
     '4. Keep EVERY ICU placeholder ({name}, {count}, {date}, etc.) and HTML/rich tags (<b>...</b>) EXACTLY intact with the same argument names.',
     `5. For ICU plural blocks, use target language plural categories (${cats}) and always keep "other {...}".`,
     '6. Preserve markdown bold markers (**) and link URLs (](url)) exactly.',
@@ -104,6 +127,7 @@ export function parseAutoTranslateReply(
   rawText: string,
   items: readonly AutoTranslateItem[],
   locale?: TargetLocale,
+  extraAllowedCyrillic: readonly string[] = [],
 ): AutoTranslateResult {
   const cleaned = stripJsonFence(rawText);
   let parsed: unknown;
@@ -131,7 +155,7 @@ export function parseAutoTranslateReply(
       rejected.push(item.key);
       continue;
     }
-    if (locale && hasUnexpectedCyrillic(locale, val)) {
+    if (locale && hasUnexpectedCyrillic(locale, val, extraAllowedCyrillic)) {
       rejected.push(item.key);
       continue;
     }
@@ -170,7 +194,9 @@ export async function translateBatchWithAi(
   if (!state.available) {
     throw new AiUnavailableError(state.reason ?? 'not_connected', state.retryAtMs, state.text, target.engine);
   }
-  const { system, user } = buildAutoTranslatePrompt(locale, items);
+  const glossary = await listGlossary().catch(() => []);
+  const extraAllowed = glossaryAllowedCyrillicTerms(glossary);
+  const { system, user } = buildAutoTranslatePrompt(locale, items, glossary);
   const res = await aiText({
     target,
     label: `i18n auto-translate ${locale} (${items.length})`,
@@ -182,5 +208,5 @@ export async function translateBatchWithAi(
     timeoutMs: 120_000,
     retries: 1,
   });
-  return parseAutoTranslateReply(res.text, items, locale);
+  return parseAutoTranslateReply(res.text, items, locale, extraAllowed);
 }

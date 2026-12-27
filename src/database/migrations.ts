@@ -2901,6 +2901,32 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 102,
+    name: 'i18n: translation_glossary & users.currency_pref',
+    detect: async (exec) =>
+      (await hasTable(exec, 'translation_glossary'))
+      && (await hasColumn(exec, 'users', 'currency_pref')),
+    run: async (exec) => {
+      await exec.query(`
+        CREATE TABLE IF NOT EXISTS translation_glossary (
+          id               INT AUTO_INCREMENT PRIMARY KEY,
+          term             VARCHAR(191) NOT NULL,
+          do_not_translate TINYINT(1) NOT NULL DEFAULT 0,
+          translations_json MEDIUMTEXT NOT NULL,
+          note             VARCHAR(512) NULL,
+          updated_by_id    INT NULL,
+          updated_by_name  VARCHAR(128) NULL,
+          created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_translation_glossary_term (term)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      if (!(await hasColumn(exec, 'users', 'currency_pref'))) {
+        await exec.query(`ALTER TABLE users ADD COLUMN currency_pref VARCHAR(16) NULL`);
+      }
+    },
+  },
 ];
 
 export async function runMigrations(pool: Pool): Promise<void> {

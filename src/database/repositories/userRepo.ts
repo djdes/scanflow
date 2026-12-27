@@ -30,6 +30,8 @@ export interface User {
   pending_password_hash?: string | null;
   /** Личный язык интерфейса (код из src/i18n/locales.ts); null — по умолчанию (ru). */
   locale?: string | null;
+  /** Предпочитаемая валюта отображения в кабинете (NULL = авто по языку). */
+  currency_pref?: string | null;
   /** Право редактировать переводы интерфейса в админке. */
   can_edit_translations?: number;
 }
@@ -548,5 +550,11 @@ export const userRepo = {
     await getDb()
       .prepare('UPDATE users SET sber_purpose_template = ? WHERE id = ?')
       .run(template, id);
+  },
+
+  async setCurrencyPref(id: number, currency: string | null): Promise<void> {
+    await getDb()
+      .prepare('UPDATE users SET currency_pref = ? WHERE id = ?')
+      .run(currency, id);
   },
 };

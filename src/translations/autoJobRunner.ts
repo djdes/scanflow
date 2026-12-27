@@ -18,10 +18,17 @@ import {
   type AutoJobState,
 } from './autoJob';
 import { AUTO_TRANSLATE_BATCH, isAiConfiguredForTranslations, translateBatchWithAi } from './autoTranslate';
-import { getBaseCatalog, refreshTranslationSnapshot } from './snapshots';
+import {
+  getBaseCatalog,
+  HIDDEN_LOCALES_SETTING,
+  parseHiddenLocalesSetting,
+  refreshHiddenLocalesSnapshot,
+  refreshTranslationSnapshot,
+} from './snapshots';
 import {
   effectiveRussian,
   listMissingKeys,
+  loadRows,
   loadRowsForKeys,
   readPlatformSetting,
   updatePlatformSetting,
@@ -78,7 +85,42 @@ async function notifyAdminJobFinished(job: AutoJobState): Promise<void> {
   }
 }
 
-async function finishJob(id: string, status: 'done' | 'stopped' | 'failed', errorCode: AutoJobErrorCode | null): Promise<void> {
+async function maybeAutoPublishLocale(locale: TargetLocale, actor: { id: number | null; name: string | null }): Promise<boolean> {
+  try {
+    const base = getBaseCatalog();
+    const total = Object.keys(base).length;
+    if (total === 0) return false;
+    const rowsMap = await loadRows([locale]);
+    const rows = rowsMap.get(locale) ?? new Map();
+    let translated = 0;
+    for (const k of Object.keys(base)) {
+      if (rows.get(k)?.value?.trim()) translated++;
+    }
+    const percent = Math.round((translated / total) * 100);
+    if (percent < 80) return false;
+    const changed = await updatePlatformSetting(HIDDEN_LOCALES_SETTING, (raw) => {
+      const hidden = parseHiddenLocalesSetting(raw);
+      if (!hidden.includes(locale)) return { next: JSON.stringify(hidden), result: false };
+      const next = hidden.filter((l) => l !== locale);
+      return { next: JSON.stringify(next), result: true };
+    });
+    if (changed) {
+      await refreshHiddenLocalesSnapshot().catch(() => {});
+      writeTranslationAudit({
+        userId: actor.id,
+        userName: actor.name,
+        action: 'locale_auto_publish',
+        entityId: `locale:${locale}`,
+        details: { locale, percent, automatic: true },
+      }).catch(() => {});
+    }
+    return Boolean(changed);
+  } catch {
+    return false;
+  }
+}
+
+async function finishJob(id: string, status: 'done' | 'stopped' | 'failed', errorCode: AutoJobErrorCode | null): Promise<AutoJobState | null> {
   const finished = await patchJob(id, (cur) => ({
     ...cur,
     status,
@@ -86,15 +128,21 @@ async function finishJob(id: string, status: 'done' | 'stopped' | 'failed', erro
     retrying: false,
     finishedAt: new Date().toISOString(),
   }));
+  if (finished && status === 'done' && finished.autoPublish) {
+    await maybeAutoPublishLocale(finished.locale, { id: finished.startedBy, name: finished.startedByName });
+  }
   if (finished && (status === 'done' || status === 'failed')) {
     await notifyAdminJobFinished(finished);
   }
+  return finished;
 }
 
 export async function startLanguageJob(input: {
   locale: TargetLocale;
   startedBy: number | null;
   startedByName: string | null;
+  queue?: TargetLocale[];
+  autoPublish?: boolean;
 }): Promise<{ ok: true; job: AutoJobState } | { ok: false; code: 'ai_not_configured' | 'job_running' | 'nothing_to_translate' }> {
   const aiCheck = await isAiConfiguredForTranslations();
   if (!aiCheck.ok) return { ok: false, code: 'ai_not_configured' };
@@ -114,6 +162,8 @@ export async function startLanguageJob(input: {
       total: missing.length,
       startedBy: input.startedBy,
       startedByName: input.startedByName,
+      queue: input.queue,
+      autoPublish: input.autoPublish,
     });
     return { next: JSON.stringify(nextJob), result: nextJob };
   });
@@ -126,7 +176,13 @@ export async function startLanguageJob(input: {
     userName: input.startedByName,
     action: 'auto_job_start',
     entityId: `${input.locale}:*`,
-    details: { locale: input.locale, total: missing.length, automatic: true },
+    details: {
+      locale: input.locale,
+      total: missing.length,
+      queue: input.queue ?? [],
+      autoPublish: Boolean(input.autoPublish),
+      automatic: true,
+    },
   }).catch(() => {});
 
   setImmediate(() => {
@@ -139,6 +195,33 @@ export async function startLanguageJob(input: {
   });
 
   return { ok: true, job: created };
+}
+
+/** Запускает последовательный перевод нескольких языков (например, всех 6 индексируемых). */
+export async function startBatchLanguageJob(input: {
+  locales: TargetLocale[];
+  autoPublish?: boolean;
+  startedBy: number | null;
+  startedByName: string | null;
+}): Promise<{ ok: true; job: AutoJobState } | { ok: false; code: 'ai_not_configured' | 'job_running' | 'nothing_to_translate' }> {
+  const unique = [...new Set(input.locales)];
+  for (let i = 0; i < unique.length; i++) {
+    const loc = unique[i];
+    const missing = await listMissingKeys(loc);
+    if (missing.length > 0) {
+      return startLanguageJob({
+        locale: loc,
+        queue: unique.slice(i + 1),
+        autoPublish: input.autoPublish,
+        startedBy: input.startedBy,
+        startedByName: input.startedByName,
+      });
+    }
+    if (input.autoPublish) {
+      await maybeAutoPublishLocale(loc, { id: input.startedBy, name: input.startedByName });
+    }
+  }
+  return { ok: false, code: 'nothing_to_translate' };
 }
 
 export async function stopLanguageJob(actor?: { id: number | null; name: string | null }): Promise<AutoJobState | null> {
@@ -288,9 +371,22 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
     }
 
     await patchJob(jobId, (c) => ({ ...c, done: totalDone, rejected: totalRejected, consecutiveFailures: 0, retrying: false }));
-    await finishJob(jobId, 'done', null);
+    const finished = await finishJob(jobId, 'done', null);
     await refreshTranslationSnapshot(locale).catch(() => {});
     logger.info('auto-translate job finished', { jobId, locale, done: totalDone, rejected: totalRejected });
+
+    // Если в очереди есть следующие языки — запускаем следующий автоматически
+    if (finished && finished.queue.length > 0 && !finished.stopRequested) {
+      if (activeJobId === jobId) activeJobId = null;
+      await startBatchLanguageJob({
+        locales: finished.queue,
+        autoPublish: finished.autoPublish,
+        startedBy: finished.startedBy,
+        startedByName: finished.startedByName,
+      }).catch((err) => {
+        logger.warn('auto-translate queue chain failed', { error: (err as Error).message });
+      });
+    }
   } finally {
     clearInterval(heartbeat);
   }

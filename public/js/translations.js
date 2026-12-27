@@ -47,6 +47,10 @@
     drafts: {}, // `${locale}::${key}` -> { locale, key, value, rejected? }
     panelOpen: true,
     translatorsOpen: false,
+    glossaryOpen: false,
+    glossary: [],
+    autoPublishReady: true,
+    auditModal: null, // { locale, loading, report }
     catsOpen: false,
     pickerOpen: false,
     pollTimer: null,
@@ -263,7 +267,10 @@
 
   async function startWholeTranslate(locale) {
     try {
-      var data = await App.apiJson('/translations/auto', { method: 'POST', body: { whole: true, locale: locale } });
+      var data = await App.apiJson('/translations/auto', {
+        method: 'POST',
+        body: { whole: true, locale: locale, autoPublish: Boolean(state.autoPublishReady) },
+      });
       state.job = data.job || null;
       schedulePoll();
       render();
@@ -271,6 +278,43 @@
       var code = (err.body && err.body.error) || 'startFailed';
       App.notify(code === 'startFailed' ? tr('translationEditor.languages.startFailed') : errText(code), 'error');
     }
+  }
+
+  async function startIndexedBatch() {
+    try {
+      var data = await App.apiJson('/translations/auto', {
+        method: 'POST',
+        body: { batch: 'indexed', autoPublish: Boolean(state.autoPublishReady) },
+      });
+      state.job = data.job || null;
+      schedulePoll();
+      render();
+    } catch (err) {
+      var code = (err.body && err.body.error) || 'startFailed';
+      App.notify(code === 'startFailed' ? tr('translationEditor.languages.startFailed') : errText(code), 'error');
+    }
+  }
+
+  async function openQualityAudit(locale) {
+    state.auditModal = { locale: locale, loading: true, report: null };
+    render();
+    try {
+      var report = await App.apiJson('/translations/audit?locale=' + encodeURIComponent(locale));
+      if (state.auditModal && state.auditModal.locale === locale) {
+        state.auditModal = { locale: locale, loading: false, report: report };
+        render();
+      }
+    } catch (err) {
+      state.auditModal = null;
+      render();
+      App.notify(errText((err.body && err.body.error) || 'generic'), 'error');
+    }
+  }
+
+  async function loadGlossary() {
+    var data = await App.apiJson('/translations/glossary');
+    state.glossary = data.entries || [];
+    render();
   }
 
   function confirmResetAuto(locale) {
@@ -532,8 +576,13 @@
         + '</div>'
       : '';
 
+    var queueHtml = Array.isArray(job.queue) && job.queue.length
+      ? '<div class="tr-subtitle">' + esc(tr('translationEditor.languages.queueInfo', { locales: job.queue.map(function (l) { return l.toUpperCase(); }).join(', ') })) + '</div>'
+      : '';
+
     return '<div class="' + cls + '" role="status">'
       + '<div class="tr-job-info"><span>' + esc(msg) + '</span>'
+      + queueHtml
       + '<div class="tr-job-progress"><span style="width:' + pct + '%"></span></div>'
       + rejectedHtml + '</div>'
       + '<div class="tr-job-actions">' + actions + '</div></div>';
@@ -576,6 +625,9 @@
       if (!isRu && canManage && lang.automatic > 0) {
         actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="reset-auto" data-locale="' + esc(lang.locale) + '"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.resetAuto')) + '</button>');
       }
+      if (!isRu) {
+        actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="quality-audit" data-locale="' + esc(lang.locale) + '">' + esc(tr('translationEditor.audit.button')) + '</button>');
+      }
       actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="export-locale" data-locale="' + esc(lang.locale) + '">' + esc(tr('translationEditor.languages.exportJson')) + '</button>');
       actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="import-locale" data-locale="' + esc(lang.locale) + '">' + esc(tr('translationEditor.languages.importJson')) + '</button>');
 
@@ -592,8 +644,12 @@
     }).join('');
 
     var hasVisibleIncomplete = state.languages.some(function (l) { return l.locale !== 'ru' && l.visible && l.percent < 80; });
-    var bulkHideBtn = (canManage && hasVisibleIncomplete)
-      ? '<div><button type="button" class="btn btn-outline btn-sm" data-tr-act="hide-incomplete">' + esc(tr('translationEditor.languages.hideIncomplete')) + '</button></div>'
+    var bulkControls = canManage
+      ? '<div class="tr-bulk-bar">'
+        + '<button type="button" class="btn btn-primary btn-sm" data-tr-act="batch-indexed"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.translateIndexed')) + '</button>'
+        + '<label class="tr-check-inline"><input type="checkbox" data-tr-autopublish' + (state.autoPublishReady ? ' checked' : '') + '> <span>' + esc(tr('translationEditor.languages.autoPublishLabel')) + '</span></label>'
+        + (hasVisibleIncomplete ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="hide-incomplete">' + esc(tr('translationEditor.languages.hideIncomplete')) + '</button>' : '')
+        + '</div>'
       : '';
 
     return '<div class="tr-panel">'
@@ -603,7 +659,7 @@
       + '<div class="tr-panel-body"' + (state.panelOpen ? '' : ' hidden') + '>'
       + renderJobBanner()
       + '<p class="tr-subtitle">' + esc(tr('translationEditor.languages.hint')) + (canManage ? '' : ' ' + esc(tr('translationEditor.languages.readOnly'))) + '</p>'
-      + bulkHideBtn
+      + bulkControls
       + '<div class="tr-nightly-row">'
       + '<div class="tr-nightly-copy"><strong>' + esc(tr('translationEditor.languages.autoNew')) + '</strong><span>' + esc(tr('translationEditor.languages.autoNewHint')) + '</span></div>'
       + '<label class="toggle"><input type="checkbox" data-tr-nightly' + (state.nightly ? ' checked' : '') + (canManage ? '' : ' disabled') + '><span class="toggle-slider"></span></label>'
@@ -634,6 +690,88 @@
       + '<button type="submit" class="btn btn-primary btn-sm">' + esc(tr('translationEditor.translators.grant')) + '</button>'
       + '</form>'
       + '<div class="tr-translators-list">' + listHtml + '</div>'
+      + '</div></div>';
+  }
+
+  function renderGlossaryPanel() {
+    var rowsHtml = state.glossary.length
+      ? state.glossary.map(function (g) {
+        var transPairs = Object.entries(g.translations || {}).map(function (pair) {
+          return '<span class="tr-badge">' + esc(pair[0].toUpperCase() + ': ' + pair[1]) + '</span>';
+        }).join(' ');
+        var delBtn = (!g.builtIn && state.actor.canManageLanguages && g.id > 0)
+          ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="glossary-delete" data-id="' + esc(g.id) + '">' + esc(tr('common.delete', null, 'Удалить')) + '</button>'
+          : '';
+        return '<div class="tr-glossary-row">'
+          + '<div class="tr-glossary-main"><strong>' + esc(g.term) + '</strong>'
+          + (g.doNotTranslate ? ' <span class="tr-badge tr-badge--info">' + esc(tr('translationEditor.glossary.doNotTranslate')) + '</span>' : '')
+          + (g.note ? ' <span class="tr-subtitle">' + esc(g.note) + '</span>' : '')
+          + (transPairs ? '<div class="tr-glossary-pairs">' + transPairs + '</div>' : '')
+          + '</div>'
+          + delBtn
+          + '</div>';
+      }).join('')
+      : '<p class="tr-subtitle">—</p>';
+
+    return '<div class="tr-panel">'
+      + '<button type="button" class="tr-panel-toggle" data-tr-act="toggle-glossary" aria-expanded="' + String(state.glossaryOpen) + '">'
+      + '<div class="tr-panel-title"><strong>' + esc(tr('translationEditor.glossary.title')) + '</strong><span>' + esc(String(state.glossary.length)) + '</span></div>'
+      + '<span>' + (state.glossaryOpen ? '▲' : '▼') + '</span></button>'
+      + '<div class="tr-panel-body"' + (state.glossaryOpen ? '' : ' hidden') + '>'
+      + '<p class="tr-subtitle">' + esc(tr('translationEditor.glossary.description')) + '</p>'
+      + '<form class="tr-glossary-form" id="tr-glossary-form">'
+      + '<input type="text" id="tr-glossary-term" placeholder="' + esc(tr('translationEditor.glossary.termPlaceholder')) + '" required>'
+      + '<input type="text" id="tr-glossary-en" placeholder="EN (optional)">'
+      + '<input type="text" id="tr-glossary-uz" placeholder="UZ (optional)">'
+      + '<input type="text" id="tr-glossary-kk" placeholder="KK (optional)">'
+      + '<input type="text" id="tr-glossary-note" placeholder="Комментарий">'
+      + '<label class="tr-check-inline"><input type="checkbox" id="tr-glossary-dnt"> <span>' + esc(tr('translationEditor.glossary.doNotTranslate')) + '</span></label>'
+      + '<button type="submit" class="btn btn-primary btn-sm">' + esc(tr('translationEditor.glossary.save')) + '</button>'
+      + '</form>'
+      + '<div class="tr-glossary-list">' + rowsHtml + '</div>'
+      + '</div></div>';
+  }
+
+  function renderAuditModal() {
+    if (!state.auditModal) return '';
+    var am = state.auditModal;
+    var name = langName(am.locale);
+    var body = '';
+    if (am.loading) {
+      body = '<p class="tr-subtitle">' + esc(tr('translationEditor.loading')) + '</p>';
+    } else if (am.report) {
+      var rep = am.report;
+      var summary = tr('translationEditor.audit.summary', {
+        translated: rep.translatedKeys,
+        total: rep.totalKeys,
+        issues: rep.totalIssues,
+      });
+      var counts = Object.entries(rep.countsByKind || {})
+        .filter(function (kv) { return kv[1] > 0; })
+        .map(function (kv) { return '<span class="tr-badge tr-badge--warn">' + esc(kv[0] + ': ' + kv[1]) + '</span>'; })
+        .join(' ');
+      var list = rep.issues && rep.issues.length
+        ? rep.issues.slice(0, 80).map(function (it) {
+          var badgeCls = it.severity === 'error' ? 'tr-badge--err' : (it.severity === 'warn' ? 'tr-badge--warn' : 'tr-badge--info');
+          return '<div class="tr-audit-item">'
+            + '<div class="tr-audit-item-top">'
+            + '<button type="button" class="tr-rejected-chip" data-tr-act="jump-key" data-key="' + esc(it.key) + '" data-locale="' + esc(am.locale) + '">' + esc(it.key) + '</button>'
+            + '<span class="tr-badge ' + badgeCls + '">' + esc(it.kind) + '</span>'
+            + '<span class="tr-subtitle">' + esc(it.detail) + '</span>'
+            + '</div>'
+            + '<div class="tr-audit-vals"><span><b>RU:</b> ' + esc(it.ru.slice(0, 120)) + '</span><span><b>' + esc(am.locale.toUpperCase()) + ':</b> ' + esc(it.value.slice(0, 120)) + '</span></div>'
+            + '</div>';
+        }).join('')
+        : '<p class="tr-subtitle">' + esc(tr('translationEditor.audit.clean')) + '</p>';
+      body = '<p class="tr-subtitle">' + esc(summary) + '</p>'
+        + (counts ? '<div class="tr-audit-counts">' + counts + '</div>' : '')
+        + '<div class="tr-audit-list">' + list + '</div>';
+    }
+    return '<div class="tr-modal-backdrop" id="tr-audit-wrap">'
+      + '<div class="tr-modal" role="dialog" aria-modal="true" style="width:min(760px,100%);max-height:85vh;overflow:auto">'
+      + '<div class="tr-modal-head"><h3>' + esc(tr('translationEditor.audit.title', { language: name })) + '</h3>'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="audit-close">' + esc(tr('common.close', null, 'Закрыть')) + '</button></div>'
+      + body
       + '</div></div>';
   }
 
@@ -858,9 +996,11 @@
       + '<p class="tr-subtitle">' + esc(tr('translationEditor.description')) + '</p></div>'
       + renderLanguagesPanel()
       + renderTranslatorsPanel()
+      + renderGlossaryPanel()
       + renderEditor()
       + renderStickySave()
       + '<div class="tr-modal-backdrop" id="tr-modal-wrap"' + (state.modal ? '' : ' hidden') + '>' + renderModalInner() + '</div>'
+      + renderAuditModal()
       + renderConfirmModal()
       + '</div>';
 
@@ -946,9 +1086,24 @@
       var act = actBtn.dataset.trAct;
       if (act === 'toggle-panel') { state.panelOpen = !state.panelOpen; render(); }
       else if (act === 'toggle-translators') { state.translatorsOpen = !state.translatorsOpen; if (state.translatorsOpen) loadTranslators().catch(function () {}); else render(); }
+      else if (act === 'toggle-glossary') { state.glossaryOpen = !state.glossaryOpen; if (state.glossaryOpen) loadGlossary().catch(function () {}); else render(); }
       else if (act === 'toggle-cats') { state.catsOpen = !state.catsOpen; render(); }
       else if (act === 'toggle-picker') { state.pickerOpen = !state.pickerOpen; render(); }
       else if (act === 'whole-translate') confirmWholeTranslate(actBtn.dataset.locale);
+      else if (act === 'batch-indexed') startIndexedBatch();
+      else if (act === 'quality-audit') openQualityAudit(actBtn.dataset.locale);
+      else if (act === 'audit-close') { state.auditModal = null; render(); }
+      else if (act === 'glossary-delete') {
+        App.apiJson('/translations/glossary/' + encodeURIComponent(actBtn.dataset.id), { method: 'DELETE' })
+          .then(function (d) {
+            state.glossary = d.entries || [];
+            App.notify(tr('translationEditor.glossary.deleted'), 'success');
+            render();
+          })
+          .catch(function (err) {
+            App.notify(errText((err.body && err.body.error) || 'generic'), 'error');
+          });
+      }
       else if (act === 'reset-auto') confirmResetAuto(actBtn.dataset.locale);
       else if (act === 'hide-incomplete') hideIncomplete();
       else if (act === 'export-locale') exportLocale(actBtn.dataset.locale);
@@ -960,6 +1115,7 @@
           inpFile.click();
         }
       } else if (act === 'jump-key') {
+        state.auditModal = null;
         var jk = actBtn.dataset.key || '';
         var jloc = actBtn.dataset.locale || '';
         if (jk) {
@@ -1067,6 +1223,8 @@
       if (vis) { toggleLocaleVisibility(vis.dataset.trVis, vis.checked); return; }
       var nightly = e.target.closest('[data-tr-nightly]');
       if (nightly) { toggleNightly(nightly.checked); return; }
+      var autoPub = e.target.closest('[data-tr-autopublish]');
+      if (autoPub) { state.autoPublishReady = Boolean(autoPub.checked); return; }
       var pick = e.target.closest('[data-tr-pick]');
       if (pick) {
         var code = pick.dataset.trPick;
@@ -1112,6 +1270,35 @@
           .catch(function (err) {
             App.notify(errText((err.body && err.body.error) || 'user_not_found'), 'error');
           });
+      } else if (e.target.id === 'tr-glossary-form') {
+        e.preventDefault();
+        var termEl = document.getElementById('tr-glossary-term');
+        var enEl = document.getElementById('tr-glossary-en');
+        var uzEl = document.getElementById('tr-glossary-uz');
+        var kkEl = document.getElementById('tr-glossary-kk');
+        var noteEl = document.getElementById('tr-glossary-note');
+        var dntEl = document.getElementById('tr-glossary-dnt');
+        var term = termEl ? termEl.value.trim() : '';
+        if (!term) return;
+        var translations = {};
+        if (enEl && enEl.value.trim()) translations.en = enEl.value.trim();
+        if (uzEl && uzEl.value.trim()) translations.uz = uzEl.value.trim();
+        if (kkEl && kkEl.value.trim()) translations.kk = kkEl.value.trim();
+        App.apiJson('/translations/glossary', {
+          method: 'POST',
+          body: {
+            term: term,
+            doNotTranslate: Boolean(dntEl && dntEl.checked),
+            translations: translations,
+            note: noteEl ? noteEl.value.trim() : null,
+          },
+        }).then(function (d) {
+          state.glossary = d.entries || [];
+          App.notify(tr('translationEditor.glossary.saved'), 'success');
+          render();
+        }).catch(function (err) {
+          App.notify(errText((err.body && err.body.error) || 'bad_request'), 'error');
+        });
       }
     });
 

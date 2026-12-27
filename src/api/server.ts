@@ -7,14 +7,23 @@ import { LEGAL_PAGES, type LegalPage } from '../legal/documents';
 import {
   readOrBuildPromoBundle,
   renderLocalized404,
+  renderLocalizedLeafletHtml,
+  renderLocalizedLlmsFullTxt,
+  renderLocalizedLlmsTxt,
   renderLocalizedPublicMarkdown,
   renderLocalizedPublicPage,
+  renderLocalizedRegionalPage,
+  renderLocalizedRss,
+  resolveOgCardInput,
   type LocalizedPageSpec,
 } from '../seo/promoCache';
+import { renderOgPng } from '../seo/ogImage';
 import { prefersMarkdown } from '../seo/promoMarkdown';
 import { DEFAULT_LOCALE, isLocale, isTargetLocale, LANGUAGES, localePrefix, type Locale } from '../i18n/locales';
+import { localizeApiErrorsMiddleware } from '../i18n/apiErrors';
 import { parseCookie, SITE_LOCALE_COOKIE } from '../i18n/siteLocale';
 import { serverT } from '../i18n/serverT';
+import { renderLocalizedVtt } from '../i18n/vtt';
 import i18nRouter from './routes/i18n';
 import translationsRouter from './routes/translations';
 import { config } from '../config';
@@ -168,6 +177,8 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
   // Debug: log every /api/* request to DB so we can diagnose "did the client
   // actually reach us?" without SSH access to pm2/nginx logs
   app.use(apiRequestLog);
+  // Локализует JSON-ошибки API (`statusCode >= 400`) для нерусских пользователей (ru не меняется).
+  app.use('/api', localizeApiErrorsMiddleware);
 
   // Stricter limit specifically for uploads (expensive: disk + Claude API).
   // 120/min matches the realistic upper bound for a human batch-uploading a
@@ -488,6 +499,79 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
     res.type('text/plain; charset=utf-8').send(bundle.llmsFullTxt);
   });
 
+  // Локализованные субтитры видеообзора, печатная листовка и серверные OG-картинки (0 SQL)
+  app.get('/promo/scanflow-overview.:locale.vtt', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isLocale(loc)) return next();
+    const vtt = renderLocalizedVtt(loc, publicDir);
+    if (!vtt) return res.status(404).send('Not Found');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.type('text/vtt; charset=utf-8').send(vtt);
+  });
+
+  app.get('/promo/scanflow-leaflet.:locale.html', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isLocale(loc)) return next();
+    res.setHeader('X-Robots-Tag', 'noindex, follow');
+    res.type('html').send(renderLocalizedLeafletHtml(loc, publicDir));
+  });
+
+  app.get('/og/:locale/landing.png', async (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isLocale(loc)) return next();
+    const input = resolveOgCardInput('landing', 'landing', loc, publicDir);
+    if (!input) return res.status(404).send('Not Found');
+    try {
+      const png = await renderOgPng(input);
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.type('image/png').send(png);
+    } catch (err) {
+      logger.warn('OG landing render failed', { locale: loc, error: (err as Error).message });
+      res.status(500).send('OG render error');
+    }
+  });
+
+  app.get('/og/:locale/blog/:slug.png', async (req, res, next) => {
+    const loc = req.params.locale;
+    const slug = req.params.slug;
+    if (!isLocale(loc) || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return next();
+    const input = resolveOgCardInput('blog', slug, loc, publicDir);
+    if (!input) return res.status(404).send('Not Found');
+    try {
+      const png = await renderOgPng(input);
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.type('image/png').send(png);
+    } catch (err) {
+      logger.warn('OG blog render failed', { locale: loc, slug, error: (err as Error).message });
+      res.status(500).send('OG render error');
+    }
+  });
+
+  app.get('/og/:locale/solutions-:slug.png', async (req, res, next) => {
+    const loc = req.params.locale;
+    const slug = req.params.slug;
+    if (!isLocale(loc) || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return next();
+    const input = resolveOgCardInput('regional', slug, loc, publicDir);
+    if (!input) return res.status(404).send('Not Found');
+    try {
+      const png = await renderOgPng(input);
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      res.type('image/png').send(png);
+    } catch (err) {
+      logger.warn('OG regional render failed', { locale: loc, slug, error: (err as Error).message });
+      res.status(500).send('OG render error');
+    }
+  });
+
+  // Региональные SEO-страницы СНГ (ru + все локали)
+  app.get('/solutions/:slug', (req, res) => {
+    const slug = req.params.slug;
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return res.status(404).send('Not Found');
+    const page = renderLocalizedRegionalPage(slug, 'ru', publicDir);
+    if (!page) return res.status(404).send('Not Found');
+    res.type('html').send(page.html);
+  });
+
   const sendLocalizedPage = (
     req: express.Request,
     res: express.Response,
@@ -556,6 +640,39 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
   });
 
   // Локализованные префиксы `/<locale>/…` (один набор маршрутов на все 17 языков БД).
+  app.get('/:locale/blog/rss.xml', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    res.type('application/rss+xml; charset=utf-8').send(renderLocalizedRss(loc, publicDir));
+  });
+
+  app.get('/:locale/llms.txt', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    res.setHeader('Content-Signal', 'search=yes, ai-input=yes, ai-train=no');
+    res.type('text/plain; charset=utf-8').send(renderLocalizedLlmsTxt(loc, publicDir));
+  });
+
+  app.get('/:locale/llms-full.txt', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    res.setHeader('Content-Signal', 'search=yes, ai-input=yes, ai-train=no');
+    res.type('text/plain; charset=utf-8').send(renderLocalizedLlmsFullTxt(loc, publicDir));
+  });
+
+  app.get('/:locale/solutions/:slug', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    const slug = req.params.slug;
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return res.status(404).send('Not Found');
+    const page = renderLocalizedRegionalPage(slug, loc, publicDir);
+    if (!page) return res.status(404).send('Not Found');
+    if (!LANGUAGES[loc].indexed) {
+      res.setHeader('X-Robots-Tag', 'noindex, follow');
+    }
+    res.type('html').send(page.html);
+  });
+
   app.get('/:locale/index.md', (req, res, next) => {
     const loc = req.params.locale;
     if (!isTargetLocale(loc)) return next();

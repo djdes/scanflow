@@ -1332,7 +1332,9 @@
       script.src = 'https://mc.yandex.ru/metrika/tag.js';
       document.head.appendChild(script);
       const options = { clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: false };
-      if (heroVariant) options.params = { hero_variant: heroVariant };
+      const ymParams = { locale: (window.SfI18n && window.SfI18n.locale) || document.documentElement.lang || 'ru' };
+      if (heroVariant) ymParams.hero_variant = heroVariant;
+      options.params = ymParams;
       window.ym(id, 'init', options);
     }
 
