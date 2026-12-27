@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
 import { randomBytes } from 'crypto';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/locales';
+import { serverT } from '../i18n/serverT';
 
 const SMTP_HOST = process.env.SMTP_HOST || '';
 const SMTP_PORT = parseInt(process.env.SMTP_PORT || '587', 10);
@@ -174,24 +176,26 @@ export interface AuthEmailPayload {
   username: string;
   password: string;
   magicUrl: string;
+  locale?: Locale;
 }
 
 export async function sendAuthEmail(payload: AuthEmailPayload): Promise<void> {
   const { to, kind, username, password, magicUrl } = payload;
+  const locale: Locale = payload.locale ?? DEFAULT_LOCALE;
   const subject = kind === 'welcome'
-    ? 'Добро пожаловать в ScanFlow — ваш доступ'
-    : 'Восстановление доступа к ScanFlow';
-  const html = renderAuthEmailHtml({ kind, username, password, magicUrl });
+    ? serverT(locale, 'email.welcome.subject')
+    : serverT(locale, 'email.recover.subject');
+  const html = renderAuthEmailHtml({ kind, username, password, magicUrl, locale });
 
   const sender = getSender();
   if (!sender) {
     await writeEmailToDisk(to, subject, html);
-    logger.info('Auth email written to disk (no transport)', { to, kind });
+    logger.info('Auth email written to disk (no transport)', { to, kind, locale });
     return;
   }
 
   await sender.send({ from: MAIL_FROM, to, subject, html });
-  logger.info('Auth email sent', { to, kind, via: sender.kind });
+  logger.info('Auth email sent', { to, kind, locale, via: sender.kind });
 }
 
 async function writeEmailToDisk(to: string, subject: string, html: string): Promise<void> {
@@ -215,21 +219,34 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function renderAuthEmailHtml(opts: {
+export function renderAuthEmailHtml(opts: {
   kind: AuthEmailKind;
   username: string;
   password: string;
   magicUrl: string;
+  locale?: Locale;
 }): string {
+  const locale: Locale = opts.locale ?? DEFAULT_LOCALE;
   const heading = opts.kind === 'welcome'
-    ? 'Добро пожаловать в ScanFlow!'
-    : 'Восстановление доступа';
+    ? serverT(locale, 'email.welcome.heading')
+    : serverT(locale, 'email.recover.heading');
   const intro = opts.kind === 'welcome'
-    ? 'Вы создали аккаунт. Ниже — ваши данные для входа. Откройте кабинет по кнопке — мы сразу зайдём за вас.'
-    : 'Мы получили запрос на восстановление доступа. Откройте кабинет по кнопке — после этого начнёт действовать пароль ниже. Пока кнопка не нажата, ваш прежний пароль не меняется.';
-  const fallback = opts.kind === 'welcome'
-    ? 'Если она не&nbsp;работает, войдите вручную с&nbsp;этими данными на&nbsp;<a href="https://scanflow.ru" style="color:#1a6ed8;text-decoration:none;">scanflow.ru</a>.'
-    : 'Если вы не&nbsp;запрашивали восстановление, ничего делать не&nbsp;нужно.';
+    ? serverT(locale, 'email.welcome.intro')
+    : serverT(locale, 'email.recover.intro');
+  const fallbackText = opts.kind === 'welcome'
+    ? escapeHtml(serverT(locale, 'email.welcome.fallback')).replace(
+      'scanflow.ru',
+      '<a href="https://scanflow.ru" style="color:#1a6ed8;text-decoration:none;">scanflow.ru</a>',
+    )
+    : escapeHtml(serverT(locale, 'email.recover.fallback'));
+  const loginLabel = serverT(locale, 'email.field.login');
+  const passLabel = serverT(locale, 'email.field.password');
+  const ctaLabel = serverT(locale, 'email.cta.openCabinet');
+  const linkTtl = serverT(locale, 'email.note.linkTtl');
+  const footerText = escapeHtml(serverT(locale, 'email.footer.noreply')).replace(
+    'bugdenes@gmail.com',
+    '<a href="mailto:bugdenes@gmail.com" style="color:#525252;">bugdenes@gmail.com</a>',
+  );
 
   // Inline-стили — email-клиенты типа Gmail/mail.ru вырезают <style> и не
   // поддерживают CSS-vars. Цвета — из дизайн-системы сайта (landing.css):
@@ -238,7 +255,7 @@ function renderAuthEmailHtml(opts: {
   const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
   const mono = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
   return `<!DOCTYPE html>
-<html lang="ru">
+<html lang="${locale}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -279,13 +296,13 @@ function renderAuthEmailHtml(opts: {
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f4;border:1px solid #e8e8e8;border-radius:12px;">
                 <tr>
                   <td style="padding:16px 24px 8px 24px;">
-                    <div style="font-family:${font};font-size:12px;line-height:16px;color:#737373;margin-bottom:4px;">Логин</div>
+                    <div style="font-family:${font};font-size:12px;line-height:16px;color:#737373;margin-bottom:4px;">${escapeHtml(loginLabel)}</div>
                     <div style="font-family:${mono};font-size:16px;line-height:24px;font-weight:500;color:#171717;word-break:break-all;">${escapeHtml(opts.username)}</div>
                   </td>
                 </tr>
                 <tr>
                   <td style="padding:8px 24px 16px 24px;">
-                    <div style="font-family:${font};font-size:12px;line-height:16px;color:#737373;margin-bottom:4px;">Пароль</div>
+                    <div style="font-family:${font};font-size:12px;line-height:16px;color:#737373;margin-bottom:4px;">${escapeHtml(passLabel)}</div>
                     <div style="font-family:${mono};font-size:16px;line-height:24px;font-weight:500;color:#171717;word-break:break-all;">${escapeHtml(opts.password)}</div>
                   </td>
                 </tr>
@@ -294,18 +311,18 @@ function renderAuthEmailHtml(opts: {
           </tr>
           <tr>
             <td align="center" style="padding:32px 32px 8px 32px;">
-              <a href="${escapeHtml(opts.magicUrl)}" style="display:inline-block;background:#1a6ed8;color:#ffffff;text-decoration:none;font-family:${font};font-size:16px;line-height:24px;font-weight:600;padding:12px 32px;border-radius:9999px;">Открыть кабинет&nbsp;→</a>
+              <a href="${escapeHtml(opts.magicUrl)}" style="display:inline-block;background:#1a6ed8;color:#ffffff;text-decoration:none;font-family:${font};font-size:16px;line-height:24px;font-weight:600;padding:12px 32px;border-radius:9999px;">${escapeHtml(ctaLabel)}</a>
             </td>
           </tr>
           <tr>
             <td style="padding:8px 32px 24px 32px;">
-              <p style="margin:0;font-family:${font};font-size:14px;line-height:20px;color:#737373;text-align:center;">Кнопка ведёт в&nbsp;ваш кабинет без ввода пароля и&nbsp;действует один раз в&nbsp;течение 24&nbsp;часов. ${fallback}</p>
+              <p style="margin:0;font-family:${font};font-size:14px;line-height:20px;color:#737373;text-align:center;">${escapeHtml(linkTtl)} ${fallbackText}</p>
             </td>
           </tr>
           <tr>
             <td style="padding:0 32px 32px 32px;">
               <hr style="border:none;border-top:1px solid #e8e8e8;margin:0 0 16px 0;">
-              <p style="margin:0;font-family:${font};font-size:12px;line-height:16px;color:#737373;">Это автоматическое письмо, отвечать на&nbsp;него не&nbsp;нужно: входящие на&nbsp;noreply никто не&nbsp;читает. По&nbsp;вопросам пишите на&nbsp;<a href="mailto:bugdenes@gmail.com" style="color:#525252;">bugdenes@gmail.com</a>.</p>
+              <p style="margin:0;font-family:${font};font-size:12px;line-height:16px;color:#737373;">${footerText}</p>
             </td>
           </tr>
         </table>

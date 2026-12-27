@@ -4,6 +4,7 @@ import path from 'path';
 import { getDb } from '../database/db';
 import { DEFAULT_LOCALE, FALLBACK_LOCALE, isLocale, isTargetLocale, LOCALES, type Locale } from '../i18n/locales';
 import { extractSiteHtmlCatalogs } from '../i18n/htmlLocalizer';
+import { extractSiteJsCatalogs } from '../i18n/jsExtractor';
 import { RU_MESSAGES } from '../i18n/ruMessages';
 import { resolvePromoCacheDir } from '../seo/promoCache';
 import { selectSafeOverrides, type FlatCatalog } from './catalog';
@@ -30,7 +31,8 @@ export function getBaseCatalog(publicDir: string = path.resolve(process.cwd(), '
     return baseCatalogCache.catalog;
   }
   const html = extractSiteHtmlCatalogs(publicDir);
-  const merged = { ...RU_MESSAGES, ...html };
+  const js = extractSiteJsCatalogs(publicDir);
+  const merged = { ...RU_MESSAGES, ...html, ...js };
   baseCatalogCache = { publicDir, catalog: merged };
   return merged;
 }

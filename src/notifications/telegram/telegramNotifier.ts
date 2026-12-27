@@ -4,6 +4,7 @@ import { sendMessage, editMessageText, MessageGoneError } from './telegramClient
 import { buildInvoiceThread, buildUrgentMessage, deriveEventState } from './telegramFormatter';
 import { parseValidChatIds } from './chatIds';
 import { URGENT_EVENT_TYPES, type EventType, type EventPayload } from '../types';
+import { DEFAULT_LOCALE, type Locale } from '../../i18n/locales';
 
 interface TelegramConfig {
   token: string;
@@ -33,6 +34,7 @@ export async function sendInvoiceNotification(
   invoice: Invoice,
   eventType: EventType,
   payload: EventPayload,
+  locale: Locale = DEFAULT_LOCALE,
 ): Promise<void> {
   try {
     const chatIds = parseValidChatIds(cfg.chat_id);
@@ -42,13 +44,11 @@ export async function sendInvoiceNotification(
     }
 
     if (URGENT_EVENT_TYPES.has(eventType)) {
-      // Urgent → separate standalone message. Don't touch invoice thread.
       const text = buildUrgentMessage(
         eventType as 'recognition_error' | 'suspicious_total' | 'elevated_prices' | 'sber_payment_overdue',
         payload,
+        locale,
       );
-      // Последовательно, а не Promise.all: у Telegram лимиты на бота, а чатов
-      // единицы — выигрыш от параллельности нулевой, риск словить 429 реальный.
       for (const chatId of chatIds) {
         try {
           await sendMessage(cfg.token, chatId, text);
@@ -64,9 +64,8 @@ export async function sendInvoiceNotification(
       return;
     }
 
-    // Progress event → edit (or create) the invoice thread message in each chat.
     const state = deriveEventState(invoice);
-    const text = buildInvoiceThread(invoice, state);
+    const text = buildInvoiceThread(invoice, state, locale);
     const existing = await invoiceRepo.getTelegramMessageIds(invoice.id);
 
     for (const chatId of chatIds) {

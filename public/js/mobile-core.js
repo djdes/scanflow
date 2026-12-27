@@ -1,6 +1,13 @@
 // Мобильное приложение /m/ — чистая логика без DOM (спек 2026-11-06-mobile-app).
 // Правило текста: крупно, простыми словами, коротко. Порядок проверок статуса
 // повторяет _onecPill в invoices.js, чтобы телефон и кабинет не расходились.
+function _mTr(key, params, fallback) {
+  if (typeof window !== 'undefined' && window.SfI18n && window.SfI18n.locale !== 'ru') {
+    return window.SfI18n.t(key, params, fallback);
+  }
+  return fallback;
+}
+
 const MobileCore = {
   REASONS: {
     incomplete_pages: 'Не все листы. Доснимите.',
@@ -22,21 +29,37 @@ const MobileCore = {
   invoiceState(inv) {
     const s = (tone, label, hint, action = null) => ({ tone, label, hint, action, icon: this.TONE_ICON[tone] });
     const status = inv.status;
-    if (inv.duplicate_of || status === 'duplicate') return s('amber', 'Уже есть', 'Такую накладную уже загружали.');
-    if (status === 'error' || status === 'failed') return s('red', 'Не прочиталась', 'Переснимите при хорошем свете.', 'retake');
-    if (status === 'waiting_ai') return s('blue', 'Прочитаем позже', 'Фото сохранено. Прочитаем сами.');
-    if (['new', 'ocr_processing', 'parsing'].includes(status)) return s('blue', 'Читаем', 'Обычно до минуты.');
-    if (['error', 'rejected'].includes(inv.onec_status)) {
-      return s('red', '1С не приняла', String(inv.onec_error || '').trim() || 'Откройте и проверьте.', 'review');
+    if (inv.duplicate_of || status === 'duplicate') {
+      return s('amber', _mTr('mobile.state.duplicate', null, 'Уже есть'), _mTr('mobile.state.duplicateHint', null, 'Такую накладную уже загружали.'));
     }
-    if (status === 'sent_to_1c') return s('grey', 'В 1С', 'Накладная уже в 1С.');
-    if (inv.approved_for_1c) return s('blue', 'Ждёт 1С', '1С заберёт сама.');
+    if (status === 'error' || status === 'failed') {
+      return s('red', _mTr('mobile.state.error', null, 'Не прочиталась'), _mTr('mobile.state.errorHint', null, 'Переснимите при хорошем свете.'), 'retake');
+    }
+    if (status === 'waiting_ai') {
+      return s('blue', _mTr('mobile.state.waitingAi', null, 'Прочитаем позже'), _mTr('mobile.state.waitingAiHint', null, 'Фото сохранено. Прочитаем сами.'));
+    }
+    if (['new', 'ocr_processing', 'parsing'].includes(status)) {
+      return s('blue', _mTr('mobile.state.reading', null, 'Читаем'), _mTr('mobile.state.readingHint', null, 'Обычно до минуты.'));
+    }
+    if (['error', 'rejected'].includes(inv.onec_status)) {
+      return s('red', _mTr('mobile.state.onecRejected', null, '1С не приняла'), String(inv.onec_error || '').trim() || _mTr('mobile.state.openCheck', null, 'Откройте и проверьте.'), 'review');
+    }
+    if (status === 'sent_to_1c') {
+      return s('grey', _mTr('mobile.state.sent1c', null, 'В 1С'), _mTr('mobile.state.sent1cHint', null, 'Накладная уже в 1С.'));
+    }
+    if (inv.approved_for_1c) {
+      return s('blue', _mTr('mobile.state.waiting1c', null, 'Ждёт 1С'), _mTr('mobile.state.waiting1cHint', null, '1С заберёт сама.'));
+    }
     if (inv.review_reason || inv.sibling_is_copy) {
       const reason = inv.review_reason || 'duplicate';
-      return s('amber', 'Проверить', this.REASONS[reason] || 'Откройте и проверьте.', 'review');
+      const fallbackHint = this.REASONS[reason] || 'Откройте и проверьте.';
+      const hint = this.REASONS[reason]
+        ? _mTr(`mobile.reason.${reason}`, null, fallbackHint)
+        : _mTr('mobile.state.openCheck', null, fallbackHint);
+      return s('amber', _mTr('mobile.state.review', null, 'Проверить'), hint, 'review');
     }
     // Без подсказки: «Готова» и кнопка «Отправить в 1С» под ней уже говорят то же самое.
-    if (status === 'processed') return s('green', 'Готова', '', 'send');
+    if (status === 'processed') return s('green', _mTr('mobile.state.ready', null, 'Готова'), '', 'send');
     return { ...s('grey', String(status || '—'), ''), icon: null };
   },
 
@@ -69,8 +92,8 @@ const MobileCore = {
     const day = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
     const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     const diff = Math.round((today - day) / 86400000);
-    if (diff === 0) return 'сегодня';
-    if (diff === 1) return 'вчера';
+    if (diff === 0) return _mTr('mobile.day.today', null, 'сегодня');
+    if (diff === 1) return _mTr('mobile.day.yesterday', null, 'вчера');
     return this.formatShortDate(value, now);
   },
 
@@ -101,30 +124,30 @@ const MobileCore = {
     const sending = count('queued', 'uploading');
     const reading = Math.max(count('server_queued', 'processing'), Number(serverQueued) || 0);
     const bar = (tone, text, extra = {}) => ({ tone, text, retry: false, dismiss: false, ...extra });
-    if (retrying && !online) return bar('amber', 'Нет интернета. Отправим фото, когда появится связь.');
-    if (sending) return bar('blue', `Отправляем ${sending} фото…`);
+    if (retrying && !online) return bar('amber', _mTr('mobile.upload.offline', null, 'Нет интернета. Отправим фото, когда появится связь.'));
+    if (sending) return bar('blue', _mTr('mobile.upload.sending', { count: sending }, `Отправляем ${sending} фото…`));
     if (final.length) {
       const reason = final.length === 1 && final[0].error ? ` ${String(final[0].error).replace(/\.?$/, '.')}` : '';
-      return bar('red', `Не отправилось ${final.length} фото.${reason}`, { dismiss: true });
+      return bar('red', _mTr('mobile.upload.failed', { count: final.length }, `Не отправилось ${final.length} фото.`) + reason, { dismiss: true });
     }
-    if (retrying) return bar('amber', `В очереди ${retrying} фото. Повторим отправку автоматически.`, { retry: true });
-    if (reading && !aiAvailable) return bar('amber', `Фото сохранены (${reading}). Прочитаем позже.`);
-    if (reading) return bar('blue', `Читаем ${reading} фото…`);
+    if (retrying) return bar('amber', _mTr('mobile.upload.retrying', { count: retrying }, `В очереди ${retrying} фото. Повторим отправку автоматически.`), { retry: true });
+    if (reading && !aiAvailable) return bar('amber', _mTr('mobile.upload.savedLater', { count: reading }, `Фото сохранены (${reading}). Прочитаем позже.`));
+    if (reading) return bar('blue', _mTr('mobile.upload.reading', { count: reading }, `Читаем ${reading} фото…`));
     return null;
   },
 
   /** Текст ответа на «Отправить в 1С». */
   sendResultText(status, body) {
-    if (status >= 200 && status < 300) return { ok: true, text: 'Отправлено. 1С заберёт сама.' };
-    if (body && body.code === 'incomplete_pages') return { ok: false, text: 'Не все листы. Доснимите.' };
-    if (body && body.needs_approval) return { ok: false, text: 'Нужно согласование. Сумма выше лимита.' };
-    return { ok: false, text: (body && body.error) || 'Не получилось. Попробуйте ещё раз.' };
+    if (status >= 200 && status < 300) return { ok: true, text: _mTr('mobile.send.ok', null, 'Отправлено. 1С заберёт сама.') };
+    if (body && body.code === 'incomplete_pages') return { ok: false, text: _mTr('mobile.reason.incomplete_pages', null, 'Не все листы. Доснимите.') };
+    if (body && body.needs_approval) return { ok: false, text: _mTr('mobile.send.needsApproval', null, 'Нужно согласование. Сумма выше лимита.') };
+    return { ok: false, text: (body && body.error) || _mTr('mobile.send.failed', null, 'Не получилось. Попробуйте ещё раз.') };
   },
 
   /** Фото, ещё не принятые сервером: при выходе их надо удалить, иначе они уйдут под следующим входом. */
   logoutWarning(history) {
     const n = history.filter(h => ['queued', 'uploading', 'error'].includes(h.status)).length;
-    return n ? `Не отправлено фото: ${n}. Если выйти, они удалятся.` : null;
+    return n ? _mTr('mobile.logoutWarning', { count: n }, `Не отправлено фото: ${n}. Если выйти, они удалятся.`) : null;
   },
 
   /** Как установить: уже стоит / iPhone (через «Поделиться») / Android / прочее. */

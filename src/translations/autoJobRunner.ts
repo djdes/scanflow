@@ -1,6 +1,9 @@
 import crypto from 'crypto';
 import { AiUnavailableError } from '../ai/errors';
-import { type TargetLocale } from '../i18n/locales';
+import { userRepo } from '../database/repositories/userRepo';
+import { LANGUAGES, type TargetLocale } from '../i18n/locales';
+import { parseValidChatIds } from '../notifications/telegram/chatIds';
+import { sendMessage } from '../notifications/telegram/telegramClient';
 import { logger } from '../utils/logger';
 import {
   AUTO_JOB_HEARTBEAT_MS,
@@ -48,14 +51,44 @@ async function patchJob(id: string, fn: (job: AutoJobState) => AutoJobState): Pr
   });
 }
 
+async function notifyAdminJobFinished(job: AutoJobState): Promise<void> {
+  try {
+    const recipientId = job.startedBy ?? (await userRepo.firstUserId());
+    if (!recipientId) return;
+    const tg = await userRepo.getTelegramConfig(recipientId);
+    const chatIds = parseValidChatIds(tg?.chat_id);
+    if (!tg?.bot_token || chatIds.length === 0) return;
+    const name = `${LANGUAGES[job.locale].name} (${job.locale.toUpperCase()})`;
+    const icon = job.status === 'done' ? '✅' : '⚠️';
+    const header = job.status === 'done'
+      ? `${icon} Автоперевод завершён: ${name}`
+      : `${icon} Автоперевод остановился с ошибкой: ${name}`;
+    const lines = [
+      header,
+      `Записано: ${job.done} из ${job.total}${job.rejected > 0 ? ` · отклонено: ${job.rejected}` : ''}`,
+    ];
+    if (job.errorCode) lines.push(`Причина: ${job.errorCode}`);
+    if (job.startedByName === 'nightly') lines.push('Режим: ночной автоперевод');
+    const text = lines.join('\n');
+    for (const chatId of chatIds) {
+      await sendMessage(tg.bot_token, chatId, text).catch(() => {});
+    }
+  } catch {
+    // уведомление не должно ломать завершение задачи
+  }
+}
+
 async function finishJob(id: string, status: 'done' | 'stopped' | 'failed', errorCode: AutoJobErrorCode | null): Promise<void> {
-  await patchJob(id, (cur) => ({
+  const finished = await patchJob(id, (cur) => ({
     ...cur,
     status,
     errorCode,
     retrying: false,
     finishedAt: new Date().toISOString(),
   }));
+  if (finished && (status === 'done' || status === 'failed')) {
+    await notifyAdminJobFinished(finished);
+  }
 }
 
 export async function startLanguageJob(input: {
@@ -152,6 +185,13 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
   let batchesDone = 0;
   let totalDone = 0;
   let totalRejected = 0;
+  const rejectedKeys: string[] = [];
+  const pushRejected = (keysList: readonly string[]) => {
+    for (const k of keysList) {
+      if (rejectedKeys.length >= 50) break;
+      if (!rejectedKeys.includes(k)) rejectedKeys.push(k);
+    }
+  };
   let consecutiveFailures = 0;
   let offset = 0;
 
@@ -193,13 +233,14 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
         if (acceptedEntries.length === 0) {
           consecutiveFailures++;
           totalRejected += res.rejected.length;
+          pushRejected(res.rejected);
           if (consecutiveFailures >= AUTO_JOB_MAX_FAILURES) {
-            await patchJob(jobId, (c) => ({ ...c, done: totalDone, rejected: totalRejected, consecutiveFailures }));
+            await patchJob(jobId, (c) => ({ ...c, done: totalDone, rejected: totalRejected, rejectedKeys: [...rejectedKeys], consecutiveFailures }));
             await finishJob(jobId, 'failed', 'ai_bad_replies');
             await refreshTranslationSnapshot(locale).catch(() => {});
             return;
           }
-          await patchJob(jobId, (c) => ({ ...c, rejected: totalRejected, consecutiveFailures, retrying: true }));
+          await patchJob(jobId, (c) => ({ ...c, rejected: totalRejected, rejectedKeys: [...rejectedKeys], consecutiveFailures, retrying: true }));
           await sleep(backoffDelayMs(consecutiveFailures));
           continue;
         }
@@ -207,6 +248,7 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
         await writeAutomaticRows(locale, acceptedEntries);
         totalDone += acceptedEntries.length;
         totalRejected += res.rejected.length;
+        pushRejected(res.rejected);
         consecutiveFailures = 0;
         batchesDone++;
         offset += slice.length;
@@ -215,6 +257,7 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[]): 
           ...c,
           done: totalDone,
           rejected: totalRejected,
+          rejectedKeys: [...rejectedKeys],
           consecutiveFailures: 0,
           retrying: false,
         }));

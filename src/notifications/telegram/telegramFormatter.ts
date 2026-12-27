@@ -8,6 +8,8 @@ import {
   type BatchFlag,
   type BatchSummary,
 } from '../batcher';
+import { DEFAULT_LOCALE, FORMAT_LOCALES, formatNumber, type Locale } from '../../i18n/locales';
+import { serverT } from '../../i18n/serverT';
 
 // Per-event timestamp. Built from invoice fields directly (no separate event log
 // is maintained; the invoice itself is the source of truth for state).
@@ -45,28 +47,20 @@ export function deriveEventState(invoice: Invoice): EventState {
   };
 }
 
-function fmtMoney(n: number | null | undefined): string {
+function fmtMoney(n: number | null | undefined, locale: Locale = DEFAULT_LOCALE): string {
   if (n == null) return '—';
-  return new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + ' ₽';
+  return formatNumber(locale, n, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽';
 }
 
-function fmtTime(d: Date | null): string {
+function fmtTime(d: Date | null, locale: Locale = DEFAULT_LOCALE): string {
   if (!d) return '';
-  // Local Moscow time in HH:mm format — concise for thread display.
-  const fmt = new Intl.DateTimeFormat('ru-RU', {
+  const fmt = new Intl.DateTimeFormat(FORMAT_LOCALES[locale], {
     timeZone: 'Europe/Moscow',
     hour: '2-digit',
     minute: '2-digit',
   });
   return fmt.format(d);
 }
-
-const STEP_LABELS: Record<keyof EventState, string> = {
-  photo_uploaded: 'Загружена',
-  invoice_recognized: 'Распознана',
-  approved_for_1c: 'Утверждена',
-  sent_to_1c: 'Отправлена в 1С',
-};
 
 const STEP_ORDER: Array<keyof EventState> = [
   'photo_uploaded',
@@ -75,34 +69,31 @@ const STEP_ORDER: Array<keyof EventState> = [
   'sent_to_1c',
 ];
 
-// Builds the full thread message text reflecting all done/pending steps.
-// Plain text (no parse_mode) so we don't have to escape special chars in
-// supplier names. Telegram ignores most chars in plain text.
-export function buildInvoiceThread(invoice: Invoice, state: EventState): string {
+export function buildInvoiceThread(invoice: Invoice, state: EventState, locale: Locale = DEFAULT_LOCALE): string {
   const num = invoice.invoice_number || `#${invoice.id}`;
   const supplier = invoice.supplier || '—';
-  const sum = fmtMoney(invoice.total_sum);
+  const sum = fmtMoney(invoice.total_sum, locale);
 
   const lines: string[] = [
-    `📄 Накладная № ${num}`,
-    `Поставщик: ${supplier}`,
-    `Сумма: ${sum}`,
+    `📄 ${serverT(locale, 'notify.label.invoiceNum', { num })}`,
+    `${serverT(locale, 'notify.label.supplier')}: ${supplier}`,
+    `${serverT(locale, 'notify.label.sum')}: ${sum}`,
     '',
   ];
-  // Реквизиты взяты из справочника по названию — ИНН на фото там не нашёлся.
-  // Предупреждаем прямо в ленте, чтобы оплату не провели «на автомате».
   if (invoice.supplier_match === 'name') {
-    const ocrInn = invoice.supplier_inn_ocr ? `по ИНН с фото ${invoice.supplier_inn_ocr} подтверждённой карточки нет` : 'ИНН на фото не распознан';
-    lines.splice(lines.length - 1, 0,
-      `⚠️ Реквизиты подобраны по НАЗВАНИЮ поставщика, не по ИНН (${ocrInn}). Проверьте перед оплатой.`);
+    const detail = invoice.supplier_inn_ocr
+      ? serverT(locale, 'notify.nameMatchNoCard', { inn: invoice.supplier_inn_ocr })
+      : serverT(locale, 'notify.nameMatchNoInn');
+    lines.splice(lines.length - 1, 0, `⚠️ ${serverT(locale, 'notify.nameMatchWarn', { detail })}`);
   }
 
   for (const step of STEP_ORDER) {
+    const label = serverT(locale, `notify.step.${step}`);
     const ts = state[step];
     if (ts) {
-      lines.push(`✅ ${STEP_LABELS[step]} ${fmtTime(ts)}`);
+      lines.push(`✅ ${label} ${fmtTime(ts, locale)}`);
     } else {
-      lines.push(`⏳ ${STEP_LABELS[step]}`);
+      lines.push(`⏳ ${label}`);
     }
   }
   lines.push('', `🔗 ${invoiceUrl(invoice.id)}`);
@@ -110,7 +101,6 @@ export function buildInvoiceThread(invoice: Invoice, state: EventState): string 
   return lines.join('\n');
 }
 
-// Builds the standalone urgent message body. Not part of the invoice thread.
 export interface ElevatedItem {
   name: string;
   unit: string | null;
@@ -122,36 +112,37 @@ export interface ElevatedItem {
 export function buildUrgentMessage(
   eventType: 'recognition_error' | 'suspicious_total' | 'elevated_prices' | 'sber_payment_overdue',
   payload: EventPayload,
+  locale: Locale = DEFAULT_LOCALE,
 ): string {
   const num = payload.invoice_number ? String(payload.invoice_number) : `#${payload.invoice_id}`;
   const supplier = payload.supplier ? String(payload.supplier) : '—';
-  const sum = fmtMoney(payload.total_sum as number | null | undefined);
+  const sum = fmtMoney(payload.total_sum as number | null | undefined, locale);
 
   if (eventType === 'sber_payment_overdue') {
     const days = payload.days_overdue != null ? Number(payload.days_overdue) : null;
     const created = payload.created_at ? String(payload.created_at) : null;
     const daysText = days != null && Number.isFinite(days)
-      ? ` уже ${days} ${pluralRu(days, 'день', 'дня', 'дней')}`
+      ? ` ${serverT(locale, 'notify.overdueDays', { days })}`
       : '';
     const lines = [
-      `⏰ Счёт в Сбербанк не выставлен${daysText}`,
-      `Накладная: ${num}`,
-      `Поставщик: ${supplier}`,
-      `Сумма: ${sum}`,
+      `⏰ ${serverT(locale, 'notify.event.sber_payment_overdue')}${daysText}`,
+      `${serverT(locale, 'notify.label.invoice')}: ${num}`,
+      `${serverT(locale, 'notify.label.supplier')}: ${supplier}`,
+      `${serverT(locale, 'notify.label.sum')}: ${sum}`,
     ];
-    if (created) lines.push(`Загружена: ${created}`);
+    if (created) lines.push(`${serverT(locale, 'notify.label.uploaded')}: ${created}`);
     lines.push('', `🔗 ${invoiceUrl(Number(payload.invoice_id))}`);
     return lines.join('\n');
   }
 
   if (eventType === 'recognition_error') {
-    const err = payload.error_message ? String(payload.error_message) : 'без описания';
+    const err = payload.error_message ? String(payload.error_message) : serverT(locale, 'notify.label.noDescription');
     return [
-      `🚨 Ошибка распознавания`,
-      `Накладная: ${num}`,
-      `Поставщик: ${supplier}`,
+      `🚨 ${serverT(locale, 'notify.event.recognition_error')}`,
+      `${serverT(locale, 'notify.label.invoice')}: ${num}`,
+      `${serverT(locale, 'notify.label.supplier')}: ${supplier}`,
       ``,
-      `Причина: ${err}`,
+      `${serverT(locale, 'notify.label.reason')}: ${err}`,
       ``,
       `🔗 ${invoiceUrl(Number(payload.invoice_id))}`,
     ].join('\n');
@@ -160,72 +151,62 @@ export function buildUrgentMessage(
   if (eventType === 'elevated_prices') {
     const items = Array.isArray(payload.elevated_items) ? (payload.elevated_items as ElevatedItem[]) : [];
     const lines: string[] = [
-      `⚠️ Повышенные цены в накладной`,
-      `Накладная: ${num}`,
-      `Поставщик: ${supplier}`,
+      `⚠️ ${serverT(locale, 'notify.elevatedHeader')}`,
+      `${serverT(locale, 'notify.label.invoice')}: ${num}`,
+      `${serverT(locale, 'notify.label.supplier')}: ${supplier}`,
       ``,
-      `Найдено ${items.length} ${pluralRu(items.length, 'позиция', 'позиции', 'позиций')} дороже обычного:`,
+      serverT(locale, 'notify.elevatedCount', { count: items.length }),
     ];
-    // Sort by deviation desc, cap at 15 to keep the message within reason.
     const sorted = [...items].sort((a, b) => b.deviation_pct - a.deviation_pct);
     const shown = sorted.slice(0, 15);
     for (const it of shown) {
       const unit = it.unit ? `/${it.unit}` : '';
       const dev = Math.round(it.deviation_pct);
-      lines.push(`• ${it.name} — ${fmtMoney(it.price)}${unit} (обычно ${fmtMoney(it.median_price)}, +${dev}%)`);
+      lines.push(`• ${it.name} — ${fmtMoney(it.price, locale)}${unit} (${serverT(locale, 'notify.usualPrice', { price: fmtMoney(it.median_price, locale) })}, +${dev}%)`);
     }
     if (sorted.length > shown.length) {
-      lines.push(`… и ещё ${sorted.length - shown.length}`);
+      lines.push(serverT(locale, 'notify.label.more', { count: sorted.length - shown.length }));
     }
     lines.push('', `🔗 ${invoiceUrl(Number(payload.invoice_id))}`);
     return lines.join('\n');
   }
 
-  // suspicious_total
-  const itemsTotal = payload.items_total != null ? fmtMoney(payload.items_total as number) : null;
+  const itemsTotal = payload.items_total != null ? fmtMoney(payload.items_total as number, locale) : null;
   const lines = [
-    `⚠️ Подозрительная сумма`,
-    `Накладная: ${num}`,
-    `Поставщик: ${supplier}`,
-    `Сумма по документу: ${sum}`,
+    `⚠️ ${serverT(locale, 'notify.event.suspicious_total')}`,
+    `${serverT(locale, 'notify.label.invoice')}: ${num}`,
+    `${serverT(locale, 'notify.label.supplier')}: ${supplier}`,
+    `${serverT(locale, 'notify.label.docSum')}: ${sum}`,
   ];
-  if (itemsTotal) lines.push(`Сумма строк: ${itemsTotal}`);
+  if (itemsTotal) lines.push(`${serverT(locale, 'notify.label.itemsSum')}: ${itemsTotal}`);
   lines.push('', `🔗 ${invoiceUrl(Number(payload.invoice_id))}`);
   return lines.join('\n');
 }
 
-function pluralRu(n: number, one: string, few: string, many: string): string {
-  const m10 = n % 10, m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
-  return many;
-}
-
-const BATCH_FLAG_TEXT: Record<BatchFlag, string> = {
-  error: '🚨 ошибка распознавания',
-  suspicious: '⚠️ подозрительная сумма',
-  elevated: '📈 повышенные цены',
+const BATCH_FLAG_EMOJI: Record<BatchFlag, string> = {
+  error: '🚨',
+  suspicious: '⚠️',
+  elevated: '📈',
 };
 
 function truncate(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
-// Сводка пакетной загрузки (п.19): строка счётчиков и до 15 ссылок —
-// сначала на накладные, которым нужно внимание. Plain text, как и остальные
-// сообщения: названия поставщиков экранировать не нужно.
-export function buildBatchSummaryMessage(s: BatchSummary): string {
+export function buildBatchSummaryMessage(s: BatchSummary, locale: Locale = DEFAULT_LOCALE): string {
   const lines = [`📦 ${batchHeadline(s)}`];
   const shown = s.invoices.slice(0, BATCH_SUMMARY_MAX_LINKS);
   if (shown.length) lines.push('');
   for (const inv of shown) {
     const supplier = inv.supplier ? ` · ${truncate(inv.supplier, 40)}` : '';
-    const flags = inv.flags.length ? ` — ${inv.flags.map(f => BATCH_FLAG_TEXT[f]).join(', ')}` : '';
+    const flags = inv.flags.length
+      ? ` — ${inv.flags.map(f => `${BATCH_FLAG_EMOJI[f]} ${serverT(locale, `notify.batch.flag.${f}`)}`).join(', ')}`
+      : '';
     lines.push(`• ${batchInvoiceLabel(inv)}${supplier}${flags}`, `  ${invoiceUrl(inv.id)}`);
   }
   if (s.invoices.length > shown.length) {
-    lines.push(`… и ещё ${s.invoices.length - shown.length}: ${invoiceListUrl()}`);
+    lines.push(`${serverT(locale, 'notify.label.more', { count: s.invoices.length - shown.length })}: ${invoiceListUrl()}`);
   }
-  lines.push('', 'Пакетная загрузка: уведомления по этим накладным собраны в одну сводку.');
+  lines.push('', serverT(locale, 'notify.batch.footer'));
   return lines.join('\n');
 }

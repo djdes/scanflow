@@ -273,6 +273,76 @@
     }
   }
 
+  function confirmResetAuto(locale) {
+    var lang = state.languages.find(function (l) { return l.locale === locale; });
+    if (!lang) return;
+    state.confirm = {
+      title: tr('translationEditor.languages.resetAutoConfirmTitle', { language: lang.name }),
+      text: tr('translationEditor.languages.resetAutoConfirmText'),
+      confirmLabel: tr('translationEditor.languages.resetAuto'),
+      onConfirm: function () { resetAutoRows(locale); },
+    };
+    render();
+  }
+
+  async function resetAutoRows(locale) {
+    try {
+      var data = await App.apiJson('/translations/auto-rows?locale=' + encodeURIComponent(locale), { method: 'DELETE' });
+      App.notify(tr('translationEditor.languages.resetAutoDone', { count: Number(data.deleted || 0) }), 'success');
+      await fetchList(true);
+    } catch (err) {
+      App.notify(errText((err.body && err.body.error) || 'generic'), 'error');
+    }
+  }
+
+  async function hideIncomplete() {
+    try {
+      var data = await App.apiJson('/translations', { method: 'PATCH', body: { hideIncompleteBelow: 80 } });
+      App.notify(tr('translationEditor.languages.hideIncompleteDone', { count: Number(data.newlyHidden || 0) }), 'success');
+      await fetchList(true);
+    } catch (err) {
+      App.notify(errText((err.body && err.body.error) || 'generic'), 'error');
+    }
+  }
+
+  async function exportLocale(locale) {
+    try {
+      var res = await App.api('/translations/export?locale=' + encodeURIComponent(locale));
+      if (!res.ok) throw new Error(errText('generic'));
+      var blob = await res.blob();
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'scanflow-translations-' + locale + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    } catch (err) {
+      App.notify(err.message || errText('generic'), 'error');
+    }
+  }
+
+  async function importLocaleFile(locale, file) {
+    try {
+      var text = await file.text();
+      var parsed = JSON.parse(text);
+      var entries = Array.isArray(parsed) ? parsed : (parsed && parsed.entries ? parsed.entries : parsed);
+      var res = await App.apiJson('/translations/import', {
+        method: 'POST',
+        body: { locale: locale, entries: entries, overwriteManual: false },
+      });
+      App.notify(tr('translationEditor.languages.importDone', {
+        imported: res.imported || 0,
+        skipped: res.skipped || 0,
+        errors: (res.errors || []).length,
+      }), 'success');
+      await fetchList(true);
+    } catch (err) {
+      App.notify(errText((err.body && err.body.error) || 'bad_request'), 'error');
+    }
+  }
+
   async function stopWholeTranslate() {
     try {
       var data = await App.apiJson('/translations/auto', { method: 'DELETE' });
@@ -454,9 +524,18 @@
       }
       actions += '<button type="button" class="btn btn-outline btn-sm" data-tr-act="job-dismiss">' + esc(tr('translationEditor.languages.dismiss')) + '</button>';
     }
+    var rejectedHtml = Array.isArray(job.rejectedKeys) && job.rejectedKeys.length
+      ? '<div class="tr-job-rejected"><span>' + esc(tr('translationEditor.languages.rejectedKeysTitle')) + '</span> '
+        + job.rejectedKeys.slice(0, 15).map(function (k) {
+          return '<button type="button" class="tr-rejected-chip" data-tr-act="jump-key" data-key="' + esc(k) + '" data-locale="' + esc(job.locale) + '">' + esc(k) + '</button>';
+        }).join(' ')
+        + '</div>'
+      : '';
+
     return '<div class="' + cls + '" role="status">'
       + '<div class="tr-job-info"><span>' + esc(msg) + '</span>'
-      + '<div class="tr-job-progress"><span style="width:' + pct + '%"></span></div></div>'
+      + '<div class="tr-job-progress"><span style="width:' + pct + '%"></span></div>'
+      + rejectedHtml + '</div>'
       + '<div class="tr-job-actions">' + actions + '</div></div>';
   }
 
@@ -479,6 +558,9 @@
       var staleBadge = lang.stale > 0
         ? '<span class="tr-badge tr-badge--warn">' + esc(tr('translationEditor.languages.outdated', { count: lang.stale })) + '</span>'
         : '';
+      var notReadyBadge = (!isRu && lang.visible && lang.percent < 80)
+        ? '<span class="tr-badge tr-badge--err">' + esc(tr('translationEditor.languages.notReadyWarn')) + '</span>'
+        : '';
       var seoBadge = lang.indexed
         ? '<span class="tr-badge tr-badge--ok">' + esc(tr('translationEditor.languages.indexed')) + '</span>'
         : '<span class="tr-badge">' + esc(tr('translationEditor.languages.noindex')) + '</span>';
@@ -487,21 +569,32 @@
         : '<label class="toggle" title="' + esc(tr('translationEditor.languages.show')) + '">'
           + '<input type="checkbox" data-tr-vis="' + esc(lang.locale) + '"' + (lang.visible ? ' checked' : '') + (canManage ? '' : ' disabled') + '>'
           + '<span class="toggle-slider"></span></label>';
-      var translateBtn = (!isRu && canManage && (lang.missing > 0 || lang.stale > 0))
-        ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="whole-translate" data-locale="' + esc(lang.locale) + '"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.translate')) + '</button>'
-        : '';
+      var actionBtns = [];
+      if (!isRu && canManage && (lang.missing > 0 || lang.stale > 0)) {
+        actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="whole-translate" data-locale="' + esc(lang.locale) + '"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.translate')) + '</button>');
+      }
+      if (!isRu && canManage && lang.automatic > 0) {
+        actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="reset-auto" data-locale="' + esc(lang.locale) + '"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.resetAuto')) + '</button>');
+      }
+      actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="export-locale" data-locale="' + esc(lang.locale) + '">' + esc(tr('translationEditor.languages.exportJson')) + '</button>');
+      actionBtns.push('<button type="button" class="btn btn-outline btn-sm" data-tr-act="import-locale" data-locale="' + esc(lang.locale) + '">' + esc(tr('translationEditor.languages.importJson')) + '</button>');
 
       return '<div class="tr-lang-card">'
         + '<div class="tr-lang-card-top">'
         + '<div class="tr-lang-name"><strong>' + esc(lang.name) + '</strong><span class="tr-lang-code">' + esc(lang.locale) + '</span></div>'
         + visToggle
         + '</div>'
-        + '<div class="tr-lang-badges">' + seoBadge + staleBadge + '</div>'
+        + '<div class="tr-lang-badges">' + seoBadge + notReadyBadge + staleBadge + '</div>'
         + '<div class="tr-lang-meter"><span style="width:' + lang.percent + '%"></span></div>'
         + '<div class="tr-lang-meta">' + esc(statusText) + '</div>'
-        + (translateBtn ? '<div class="tr-lang-actions">' + translateBtn + '</div>' : '')
+        + '<div class="tr-lang-actions">' + actionBtns.join('') + '</div>'
         + '</div>';
     }).join('');
+
+    var hasVisibleIncomplete = state.languages.some(function (l) { return l.locale !== 'ru' && l.visible && l.percent < 80; });
+    var bulkHideBtn = (canManage && hasVisibleIncomplete)
+      ? '<div><button type="button" class="btn btn-outline btn-sm" data-tr-act="hide-incomplete">' + esc(tr('translationEditor.languages.hideIncomplete')) + '</button></div>'
+      : '';
 
     return '<div class="tr-panel">'
       + '<button type="button" class="tr-panel-toggle" data-tr-act="toggle-panel" aria-expanded="' + String(state.panelOpen) + '">'
@@ -510,11 +603,13 @@
       + '<div class="tr-panel-body"' + (state.panelOpen ? '' : ' hidden') + '>'
       + renderJobBanner()
       + '<p class="tr-subtitle">' + esc(tr('translationEditor.languages.hint')) + (canManage ? '' : ' ' + esc(tr('translationEditor.languages.readOnly'))) + '</p>'
+      + bulkHideBtn
       + '<div class="tr-nightly-row">'
       + '<div class="tr-nightly-copy"><strong>' + esc(tr('translationEditor.languages.autoNew')) + '</strong><span>' + esc(tr('translationEditor.languages.autoNewHint')) + '</span></div>'
       + '<label class="toggle"><input type="checkbox" data-tr-nightly' + (state.nightly ? ' checked' : '') + (canManage ? '' : ' disabled') + '><span class="toggle-slider"></span></label>'
       + '</div>'
       + '<div class="tr-lang-grid">' + cards + '</div>'
+      + '<input type="file" id="tr-import-file" accept="application/json,.json" hidden>'
       + '</div></div>';
   }
 
@@ -854,7 +949,29 @@
       else if (act === 'toggle-cats') { state.catsOpen = !state.catsOpen; render(); }
       else if (act === 'toggle-picker') { state.pickerOpen = !state.pickerOpen; render(); }
       else if (act === 'whole-translate') confirmWholeTranslate(actBtn.dataset.locale);
-      else if (act === 'job-stop') stopWholeTranslate();
+      else if (act === 'reset-auto') confirmResetAuto(actBtn.dataset.locale);
+      else if (act === 'hide-incomplete') hideIncomplete();
+      else if (act === 'export-locale') exportLocale(actBtn.dataset.locale);
+      else if (act === 'import-locale') {
+        var inpFile = document.getElementById('tr-import-file');
+        if (inpFile) {
+          inpFile.dataset.locale = actBtn.dataset.locale;
+          inpFile.value = '';
+          inpFile.click();
+        }
+      } else if (act === 'jump-key') {
+        var jk = actBtn.dataset.key || '';
+        var jloc = actBtn.dataset.locale || '';
+        if (jk) {
+          state.view.query = jk;
+          state.view.page = 1;
+          if (jloc && jloc !== 'ru' && state.view.locales.indexOf(jloc) === -1) {
+            state.view.locales = [jloc].concat(state.view.locales).slice(0, MAX_LOCALES);
+          }
+          pushHashView(true);
+          fetchList(false);
+        }
+      } else if (act === 'job-stop') stopWholeTranslate();
       else if (act === 'job-continue') startWholeTranslate(actBtn.dataset.locale);
       else if (act === 'job-dismiss') {
         if (state.job && state.job.id) {
@@ -939,6 +1056,13 @@
     });
 
     root.addEventListener('change', function (e) {
+      if (e.target && e.target.id === 'tr-import-file') {
+        var file = e.target.files && e.target.files[0];
+        var impLocale = e.target.dataset.locale;
+        e.target.value = '';
+        if (file && impLocale) importLocaleFile(impLocale, file);
+        return;
+      }
       var vis = e.target.closest('[data-tr-vis]');
       if (vis) { toggleLocaleVisibility(vis.dataset.trVis, vis.checked); return; }
       var nightly = e.target.closest('[data-tr-nightly]');

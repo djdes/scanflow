@@ -6,13 +6,17 @@ import { logger } from '../../utils/logger';
 import { readAutoJob, startLanguageJob, stopLanguageJob } from '../../translations/autoJobRunner';
 import { AUTO_TRANSLATE_BATCH, isAiConfiguredForTranslations, translateBatchWithAi } from '../../translations/autoTranslate';
 import {
+  exportLocaleEntries,
   getEntries,
   getLanguagesOverview,
   getTranslationActor,
+  hideIncompleteLocales,
+  importLocaleEntries,
   listCandidateKeys,
   listCategoryStats,
   listEntries,
   listTranslationHistory,
+  resetAutomaticOverrides,
   saveOverride,
   setLocaleVisibility,
   setNightly,
@@ -173,16 +177,21 @@ router.put('/', async (req: Request, res: Response) => {
   res.json({ ok: savedCount > 0 || batch.every((x) => !x), savedCount, results });
 });
 
-// PATCH /api/translations — управление видимостью языка и ночным автопереводом (только админ).
+// PATCH /api/translations — управление видимостью языка, скрытием неготовых и ночным автопереводом (только админ).
 router.patch('/', async (req: Request, res: Response) => {
   const actor = requireManager(req, res);
   if (!actor) return;
-  const body = (req.body ?? {}) as { locale?: string; visible?: boolean; nightly?: boolean };
+  const body = (req.body ?? {}) as { locale?: string; visible?: boolean; nightly?: boolean; hideIncompleteBelow?: number };
 
   try {
     if (typeof body.nightly === 'boolean') {
       const nightly = await setNightly(body.nightly, actor);
       res.json({ ok: true, nightly });
+      return;
+    }
+    if (typeof body.hideIncompleteBelow === 'number' && Number.isFinite(body.hideIncompleteBelow)) {
+      const result = await hideIncompleteLocales(body.hideIncompleteBelow, actor);
+      res.json({ ok: true, ...result });
       return;
     }
     if (typeof body.locale === 'string' && typeof body.visible === 'boolean') {
@@ -199,6 +208,72 @@ router.patch('/', async (req: Request, res: Response) => {
     const code = (err as { code?: string }).code || 'generic';
     res.status(errorStatus(code)).json({ error: code });
   }
+});
+
+// DELETE /api/translations/auto-rows?locale=xx — сбросить только автоматические переводы языка (только админ).
+router.delete('/auto-rows', async (req: Request, res: Response) => {
+  const actor = requireManager(req, res);
+  if (!actor) return;
+  const locale = typeof req.query.locale === 'string' ? req.query.locale : '';
+  if (!isTargetLocale(locale)) {
+    res.status(400).json({ error: 'unknown_locale' });
+    return;
+  }
+  const deleted = await resetAutomaticOverrides(locale, actor);
+  res.json({ ok: true, locale, deleted });
+});
+
+// GET /api/translations/export?locale=xx — выгрузка словаря языка в JSON.
+router.get('/export', async (req: Request, res: Response) => {
+  const actor = requireActor(req, res);
+  if (!actor) return;
+  const locale = typeof req.query.locale === 'string' ? req.query.locale : '';
+  if (!isLocale(locale)) {
+    res.status(400).json({ error: 'unknown_locale' });
+    return;
+  }
+  const payload = await exportLocaleEntries(locale);
+  res.setHeader('Content-Disposition', `attachment; filename="scanflow-translations-${locale}.json"`);
+  res.json(payload);
+});
+
+// POST /api/translations/import — импорт переводов из JSON (валидирует ICU и защищает ручные правки).
+router.post('/import', async (req: Request, res: Response) => {
+  const actor = requireActor(req, res);
+  if (!actor) return;
+  const body = (req.body ?? {}) as {
+    locale?: string;
+    entries?: unknown;
+    overwriteManual?: boolean;
+  };
+  if (!isLocale(body.locale)) {
+    res.status(400).json({ error: 'unknown_locale' });
+    return;
+  }
+  let pairs: Array<{ key: string; value: string }> = [];
+  if (Array.isArray(body.entries)) {
+    pairs = body.entries
+      .filter((x): x is { key: string; value: string } => Boolean(x && typeof x === 'object' && typeof (x as { key?: unknown }).key === 'string' && typeof (x as { value?: unknown }).value === 'string'))
+      .map((x) => ({ key: x.key, value: x.value }));
+  } else if (body.entries && typeof body.entries === 'object') {
+    pairs = Object.entries(body.entries as Record<string, unknown>)
+      .filter(([, v]) => typeof v === 'string')
+      .map(([k, v]) => ({ key: k, value: v as string }));
+  } else {
+    res.status(400).json({ error: 'bad_request' });
+    return;
+  }
+  if (pairs.length === 0 || pairs.length > 20_000) {
+    res.status(400).json({ error: 'bad_request' });
+    return;
+  }
+  const result = await importLocaleEntries({
+    locale: body.locale,
+    entries: pairs,
+    overwriteManual: Boolean(body.overwriteManual) && actor.canManageLanguages,
+    actor,
+  });
+  res.json({ ok: true, ...result });
 });
 
 // GET /api/translations/auto — статус фоновой задачи и доступность ИИ-шлюза.

@@ -31,7 +31,7 @@
   }
 
   function normText(s) {
-    return String(s || '').replace(/\s+/g, ' ').trim();
+    return String(s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
   }
 
   function readBalanced(str, open) {
@@ -400,9 +400,79 @@
         }
       }
 
+      function applyCalcEstimate() {
+        var calcMoney = document.querySelector('[data-out="saved-money"]');
+        if (!calcMoney) return;
+        var parent = calcMoney.parentElement;
+        if (!parent) return;
+        var prev = parent.querySelector('.sf-price-approx');
+        if (prev) prev.remove();
+        if (state.currency === 'RUB') return;
+        var num = Number((calcMoney.textContent || '').replace(/[^\d.,]/g, '').replace(',', '.'));
+        if (!(num > 0)) return;
+        var approx = estimateFromRub(num, state.currency);
+        if (!approx) return;
+        var span = document.createElement('span');
+        span.className = 'sf-price-approx';
+        span.setAttribute('data-no-translate', '');
+        span.textContent = approx;
+        parent.appendChild(span);
+      }
+
+      var calcSection = document.getElementById('calc') || document.querySelector('.calc');
+      if (calcSection && !calcSection.dataset.sfCalcBound) {
+        calcSection.dataset.sfCalcBound = '1';
+        calcSection.addEventListener('input', function () { setTimeout(applyCalcEstimate, 0); });
+        calcSection.addEventListener('change', function () { setTimeout(applyCalcEstimate, 0); });
+      }
+
       renderBar();
       applyEstimates();
+      applyCalcEstimate();
     });
+  }
+
+  function maybeShowLanguageBanner() {
+    if (state.mode !== 'public' || state.locale !== 'ru') return;
+    if (readCookie(PENDING_COOKIE)) return;
+    try {
+      if (localStorage.getItem('sf-lang-banner-dismissed') === '1') return;
+    } catch (e) { return; }
+    var langs = Array.isArray(navigator.languages) && navigator.languages.length
+      ? navigator.languages
+      : (navigator.language ? [navigator.language] : []);
+    var suggested = null;
+    for (var i = 0; i < langs.length; i++) {
+      var code = String(langs[i] || '').toLowerCase().split('-')[0];
+      if (code === 'ru') return;
+      if (code && state.offered.indexOf(code) !== -1 && code !== 'ru') {
+        suggested = code;
+        break;
+      }
+    }
+    if (!suggested) return;
+    var basePath = (window.SF_I18N_BOOT && window.SF_I18N_BOOT.basePath) || '/';
+    var targetHref = '/' + suggested + (basePath === '/' ? '' : basePath) + location.search + location.hash;
+    var langName = (state.names && state.names[suggested]) || suggested.toUpperCase();
+
+    var bar = document.createElement('div');
+    bar.className = 'sf-lang-suggest';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('data-no-translate', '');
+    bar.innerHTML = '<span>' + SfI18n.t('language.suggestText', { language: langName }, 'Переключить сайт на ' + langName + '?') + '</span>'
+      + '<div class="sf-lang-suggest__actions">'
+      + '<a class="sf-lang-suggest__go" href="' + targetHref + '">' + SfI18n.t('language.suggestSwitch', null, 'Перейти') + '</a>'
+      + '<button type="button" class="sf-lang-suggest__stay">' + SfI18n.t('language.suggestStay', null, 'Остаться на русском') + '</button>'
+      + '</div>';
+    bar.querySelector('.sf-lang-suggest__go').addEventListener('click', function () {
+      writeCookie(SITE_COOKIE, suggested);
+      writeCookie(PENDING_COOKIE, suggested, 7 * 86400);
+    });
+    bar.querySelector('.sf-lang-suggest__stay').addEventListener('click', function () {
+      try { localStorage.setItem('sf-lang-banner-dismissed', '1'); } catch (e) { /* ignore */ }
+      bar.remove();
+    });
+    document.body.appendChild(bar);
   }
 
   function syncPersonalSelects() {
@@ -509,6 +579,7 @@
         applyBundle(window.SF_I18N_BOOT);
         bindPublicSwitchers();
         enhancePublicPricing();
+        maybeShowLanguageBanner();
         state.readyPromise = Promise.resolve();
         return state.readyPromise;
       }

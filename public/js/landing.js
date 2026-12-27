@@ -563,11 +563,12 @@
     // Тарифы — как в разделе «Тарифы» (src/billing/catalog.ts); ползунок
     // накладных кончается на 1 500, дальше «Бизнеса» не бывает.
     const PLANS = [
-      { pages: 50, name: 'Старт', price: '(0\u00a0₽)' },
-      { pages: 1000, name: 'Pro', price: '(990\u00a0₽ в\u00a0месяц после беты)' },
-      { pages: Infinity, name: 'Бизнес', price: '(4\u00a0990\u00a0₽ в\u00a0месяц после беты)' },
+      { pages: 50, name: 'Старт', price: () => '(0\u00a0₽)' },
+      { pages: 1000, name: 'Pro', price: () => i18nT('landingJs.calcPriceAfterBeta', { price: '990' }, '(990\u00a0₽ в\u00a0месяц после беты)') },
+      { pages: Infinity, name: 'Бизнес', price: () => i18nT('landingJs.calcPriceAfterBeta', { price: '4\u00a0990' }, '(4\u00a0990\u00a0₽ в\u00a0месяц после беты)') },
     ];
-    const num = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+    const activeLocale = (window.SfI18n && window.SfI18n.getLocale && window.SfI18n.getLocale()) || 'ru-RU';
+    const num = new Intl.NumberFormat(activeLocale === 'ru' ? 'ru-RU' : activeLocale, { maximumFractionDigits: 1 });
     const ranges = Array.from(root.querySelectorAll('.calc__range'));
     const out = (key) => root.querySelector(`[data-out="${key}"]`);
     const shown = { hours: 0, money: 0 };
@@ -616,7 +617,9 @@
       ranges.forEach(paintRange);
       out('invoices').textContent = num.format(invoices);
       out('lines').textContent = num.format(lines);
-      out('seconds').textContent = `${seconds}\u00a0с`;
+      const secUnit = i18nT('landingJs.calcSecUnit', {}, 'с');
+      const hoursUnit = i18nT('landingJs.calcHoursUnit', {}, 'ч');
+      out('seconds').textContent = `${seconds}\u00a0${secUnit}`;
       out('rate').textContent = `${num.format(rate)}\u00a0₽`;
 
       const manualHours = (invoices * (HEADER_MIN + (lines * seconds) / 60)) / 60;
@@ -624,8 +627,8 @@
       const savedHours = Math.max(0, manualHours - scanHours);
       if (first) draw(savedHours, savedHours * rate); else animateTo(savedHours, savedHours * rate);
       first = false;
-      out('manual-hours').textContent = `${num.format(roundHours(manualHours))}\u00a0ч`;
-      out('scan-hours').textContent = `${num.format(roundHours(scanHours))}\u00a0ч`;
+      out('manual-hours').textContent = `${num.format(roundHours(manualHours))}\u00a0${hoursUnit}`;
+      out('scan-hours').textContent = `${num.format(roundHours(scanHours))}\u00a0${hoursUnit}`;
       root.querySelector('[data-bar="manual"]').style.setProperty('--w', '100%');
       root.querySelector('[data-bar="scan"]').style.setProperty('--w', `${Math.max(2, (scanHours / manualHours) * 100)}%`);
 
@@ -633,12 +636,20 @@
       const plan = PLANS.find((p) => invoices <= p.pages);
       out('pages').textContent = num.format(invoices);
       out('plan').textContent = plan.name;
-      out('plan-price').textContent = plan.price;
+      out('plan-price').textContent = typeof plan.price === 'function' ? plan.price() : plan.price;
 
       // Для скринридера — итог одной фразой, когда ползунок отпустили.
       clearTimeout(announceTimer);
       announceTimer = setTimeout(() => {
-        out('summary').textContent = `Экономия около ${num.format(roundHours(savedHours))} ч и ${num.format(roundMoney(savedHours * rate))} ₽ в месяц, подойдёт тариф ${plan.name}.`;
+        out('summary').textContent = i18nT(
+          'landingJs.calcSummary',
+          {
+            hours: num.format(roundHours(savedHours)),
+            money: num.format(roundMoney(savedHours * rate)),
+            plan: plan.name,
+          },
+          `Экономия около ${num.format(roundHours(savedHours))} ч и ${num.format(roundMoney(savedHours * rate))} ₽ в месяц, подойдёт тариф ${plan.name}.`,
+        );
       }, 700);
     }
 
@@ -664,7 +675,9 @@
     const authed = !!readApiKey();
     document.querySelectorAll('[data-site-logo]').forEach((logo) => {
       logo.setAttribute('href', authed ? '/app.html#/invoices' : '/');
-      logo.setAttribute('title', authed ? 'К накладным' : 'На главную');
+      logo.setAttribute('title', authed
+        ? i18nT('landingJs.goToInvoices', {}, 'К накладным')
+        : i18nT('landingJs.goHome', {}, 'На главную'));
     });
     document.querySelectorAll('[data-auth-state]').forEach((el) => {
       const want = el.getAttribute('data-auth-state');
@@ -674,14 +687,16 @@
     if (userEl) {
       userEl.textContent = localStorage.getItem('adminUsername')
         || sessionStorage.getItem('adminUsername')
-        || 'пользователь';
+        || i18nT('landingJs.userFallback', {}, 'пользователь');
     }
     const dock = document.getElementById('mobile-action-dock');
     const dockLabel = document.getElementById('mobile-action-dock-label');
     if (dock && dockLabel) {
       dock.setAttribute('href', authed ? '/app.html#/invoices' : '#try');
-      dock.setAttribute('aria-label', authed ? 'Открыть накладные' : 'Попробовать ScanFlow бесплатно');
-      dockLabel.textContent = authed ? 'Открыть накладные' : 'Попробовать бесплатно';
+      const openLabel = i18nT('landingJs.openInvoices', {}, 'Открыть накладные');
+      const tryLabel = i18nT('landingJs.tryFree', {}, 'Попробовать бесплатно');
+      dock.setAttribute('aria-label', authed ? openLabel : tryLabel);
+      dockLabel.textContent = authed ? openLabel : tryLabel;
     }
   }
 
@@ -718,14 +733,16 @@
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   function emailProblem(value) {
-    if (!value) return 'Введите email: на него придут логин и пароль.';
-    if (!EMAIL_RE.test(value)) return 'Проверьте адрес: в нём должны быть «@» и домен, например name@company.ru.';
+    if (!value) return i18nT('landingJs.emailEmpty', {}, 'Введите email: на него придут логин и пароль.');
+    if (!EMAIL_RE.test(value)) return i18nT('landingJs.emailInvalid', {}, 'Проверьте адрес: в нём должны быть «@» и домен, например name@company.ru.');
     return '';
   }
 
   // Согласие на обработку ПДн (152-ФЗ) — отдельная галочка в каждой форме
   // регистрации, по умолчанию снята. Сервер без pd_consent: true аккаунт не создаёт.
-  const CONSENT_PROBLEM = 'Отметьте согласие на обработку персональных данных — без него мы не можем создать аккаунт.';
+  function consentProblem() {
+    return i18nT('landingJs.consentRequired', {}, 'Отметьте согласие на обработку персональных данных — без него мы не можем создать аккаунт.');
+  }
 
   function markConsent(box, missing) {
     if (!box) return;
@@ -772,7 +789,7 @@
     });
     if (consent) {
       consent.addEventListener('change', () => {
-        if (consent.checked && errorEl && errorEl.textContent === CONSENT_PROBLEM) showError('');
+        if (consent.checked && errorEl && errorEl.textContent === consentProblem()) showError('');
       });
     }
 
@@ -786,7 +803,7 @@
         return;
       }
       if (consent && !consent.checked) {
-        showError(CONSENT_PROBLEM, false);
+        showError(consentProblem(), false);
         markConsent(consent, true);
         consent.focus();
         return;
@@ -797,7 +814,7 @@
       submit.disabled = true;
       submit.setAttribute('aria-busy', 'true');
       const idleLabel = label ? label.textContent : '';
-      if (label) label.textContent = 'Отправляем…';
+      if (label) label.textContent = i18nT('landingJs.sending', {}, 'Отправляем…');
       try {
         const resp = await fetch('/api/auth/register-email', {
           method: 'POST',
@@ -806,7 +823,10 @@
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
-          showError(data.error || `Не получилось отправить письмо: сервер ответил ${resp.status}. Попробуйте ещё раз.`, resp.status === 400 && data.code !== 'pd_consent_required');
+          showError(
+            data.error || i18nT('landingJs.registerFailed', { status: resp.status }, `Не получилось отправить письмо: сервер ответил ${resp.status}. Попробуйте ещё раз.`),
+            resp.status === 400 && data.code !== 'pd_consent_required',
+          );
           return;
         }
         clearOnboardingFlags();
@@ -1109,7 +1129,9 @@
       if (!target) return;
       const showing = target.type === 'text';
       target.type = showing ? 'password' : 'text';
-      btn.setAttribute('aria-label', showing ? 'Показать пароль' : 'Скрыть пароль');
+      btn.setAttribute('aria-label', showing
+        ? i18nT('landingJs.showPassword', {}, 'Показать пароль')
+        : i18nT('landingJs.hidePassword', {}, 'Скрыть пароль'));
       const eye = btn.querySelector('.ico-eye');
       const eyeOff = btn.querySelector('.ico-eye-off');
       if (eye) eye.hidden = !showing;
@@ -1131,7 +1153,7 @@
     const registerConsent = document.getElementById('register-consent');
     if (registerConsent) {
       registerConsent.addEventListener('change', () => {
-        if (registerConsent.checked && registerError && registerError.textContent === CONSENT_PROBLEM) showModalError(registerError, '');
+        if (registerConsent.checked && registerError && registerError.textContent === consentProblem()) showModalError(registerError, '');
       });
     }
     registerForm.addEventListener('submit', async (e) => {
@@ -1145,7 +1167,7 @@
         return;
       }
       if (registerConsent && !registerConsent.checked) {
-        showModalError(registerError, CONSENT_PROBLEM);
+        showModalError(registerError, consentProblem());
         markConsent(registerConsent, true);
         registerConsent.focus();
         return;
@@ -1153,7 +1175,7 @@
       track('register_submit', { form: 'modal' });
       registerSubmit.disabled = true;
       const idleLabel = registerSubmit.textContent;
-      registerSubmit.textContent = 'Отправляем письмо…';
+      registerSubmit.textContent = i18nT('landingJs.sendingEmail', {}, 'Отправляем письмо…');
       showModalError(registerError, '');
       try {
         const resp = await fetch('/api/auth/register-email', {
@@ -1163,7 +1185,10 @@
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
-          showModalError(registerError, data.error || `Не получилось отправить письмо: сервер ответил ${resp.status}.`);
+          showModalError(
+            registerError,
+            data.error || i18nT('landingJs.registerFailed', { status: resp.status }, `Не получилось отправить письмо: сервер ответил ${resp.status}. Попробуйте ещё раз.`),
+          );
           return;
         }
         clearOnboardingFlags();
@@ -1196,7 +1221,7 @@
       }
       recoverSubmit.disabled = true;
       const idleLabel = recoverSubmit.textContent;
-      recoverSubmit.textContent = 'Отправляем…';
+      recoverSubmit.textContent = i18nT('landingJs.sending', {}, 'Отправляем…');
       showModalError(recoverError, '');
       try {
         const resp = await fetch('/api/auth/recover', {
@@ -1205,12 +1230,12 @@
           body: JSON.stringify({ email }),
         });
         if (resp.status >= 500) {
-          showModalError(recoverError, 'Сервис временно недоступен. Попробуйте через несколько минут.');
+          showModalError(recoverError, i18nT('landingJs.recoverUnavailable', {}, 'Сервис временно недоступен. Попробуйте через несколько минут.'));
           return;
         }
         if (resp.status === 400) {
           const data = await resp.json().catch(() => ({}));
-          showModalError(recoverError, data.error || 'Проверьте формат email.');
+          showModalError(recoverError, data.error || i18nT('landingJs.emailInvalid', {}, 'Проверьте формат email.'));
           return;
         }
         showMailSentView(email, 'recover');
@@ -1227,7 +1252,11 @@
   function showMailSentView(email, kind) {
     const title = document.getElementById('mail-sent-title');
     const emailSpan = document.getElementById('mail-sent-email');
-    if (title) title.textContent = kind === 'recover' ? 'Проверьте почту' : 'Письмо отправлено';
+    if (title) {
+      title.textContent = kind === 'recover'
+        ? i18nT('landingJs.checkInboxTitle', {}, 'Проверьте почту')
+        : i18nT('landingJs.mailSentTitle', {}, 'Письмо отправлено');
+    }
     if (emailSpan) emailSpan.textContent = email;
     switchModalTab('mail-sent');
   }
@@ -1238,7 +1267,9 @@
       const username = (loginUsername.value || '').trim();
       const password = loginPassword.value || '';
       if (!username || !password) {
-        showModalError(loginError, !username ? 'Введите логин из письма.' : 'Введите пароль.');
+        showModalError(loginError, !username
+          ? i18nT('landingJs.enterUsername', {}, 'Введите логин из письма.')
+          : i18nT('landingJs.enterPassword', {}, 'Введите пароль.'));
         (!username ? loginUsername : loginPassword).focus();
         return;
       }

@@ -311,6 +311,15 @@ export async function deleteOverride(locale: Locale, key: string): Promise<void>
   noteTranslationWrite(locale);
 }
 
+/** Удаляет только автоматические переводы (`updated_by_id IS NULL`), не трогая ручные правки. */
+export async function deleteAutomaticOverrides(locale: TargetLocale): Promise<number> {
+  const res = await getDb()
+    .prepare('DELETE FROM translation_overrides WHERE locale = ? AND updated_by_id IS NULL')
+    .run(locale);
+  noteTranslationWrite(locale);
+  return res.changes;
+}
+
 export async function readPlatformSetting(key: string): Promise<string | null> {
   const row = await getDb()
     .prepare('SELECT value FROM platform_settings WHERE setting_key = ?')

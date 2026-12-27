@@ -346,6 +346,7 @@ router.post('/register-email', async (req: Request, res: Response) => {
       username,
       password: tempPassword,
       magicUrl: `${publicOrigin(req)}/magic/${magic_token}`,
+      locale: pendingEmailLocale ?? DEFAULT_LOCALE,
     });
   } catch (e) {
     // Письмо не ушло, но аккаунт уже создан. Отдадим 502 чтобы фронт показал
@@ -409,10 +410,10 @@ async function sendCredentialsAndRespond(
 
   // Username нужен для письма — если не передан, идём в БД.
   let username = presetUsername;
-  if (!username) {
-    const u = await userRepo.findByEmail(email);
-    username = u?.username || 'user';
-  }
+  let mailLocale: Locale = readPendingLocale(req) ?? DEFAULT_LOCALE;
+  const u = await userRepo.findByEmail(email);
+  if (!username) username = u?.username || 'user';
+  if (u?.locale && isLocale(u.locale)) mailLocale = u.locale;
 
   try {
     await sendAuthEmail({
@@ -421,6 +422,7 @@ async function sendCredentialsAndRespond(
       username,
       password: newPassword,
       magicUrl: `${publicOrigin(req)}/magic/${magic_token}`,
+      locale: mailLocale,
     });
   } catch (e) {
     logger.error('recover: sendAuthEmail failed', { userId, error: (e as Error).message });
