@@ -1,0 +1,1013 @@
+/* global App, SfI18n */
+/* Админка языков и переводов ScanFlow (#/translations) — по аналогии с WeSetup. */
+(function () {
+  'use strict';
+
+  var ALL_SECTIONS = 'all';
+  var MAX_LOCALES = 4;
+  var AUTO_BATCH = 30;
+  var POLL_MS = 4000;
+  var DISMISSED_JOB_KEY = 'sf-tr-dismissed-job';
+
+  function readDismissedJobId() {
+    try { return localStorage.getItem(DISMISSED_JOB_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function writeDismissedJobId(id) {
+    try {
+      if (id) localStorage.setItem(DISMISSED_JOB_KEY, id);
+      else localStorage.removeItem(DISMISSED_JOB_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  var state = {
+    wired: false,
+    loading: false,
+    actor: { canEditTranslations: false, canManageLanguages: false },
+    languages: [],
+    hidden: [],
+    nightly: false,
+    job: null,
+    dismissedJobId: readDismissedJobId(),
+    categories: [],
+    translators: [],
+    rows: [],
+    candidateCounts: {},
+    total: 0,
+    page: 1,
+    totalPages: 1,
+    window: [1],
+    view: {
+      section: ALL_SECTIONS,
+      filter: 'all',
+      query: '',
+      page: 1,
+      locales: ['en', 'uz'],
+    },
+    drafts: {}, // `${locale}::${key}` -> { locale, key, value, rejected? }
+    panelOpen: true,
+    translatorsOpen: false,
+    catsOpen: false,
+    pickerOpen: false,
+    pollTimer: null,
+    searchTimer: null,
+    autoRun: { running: false, stop: false, locale: '', done: 0, total: 0, waitingSec: 0 },
+    modal: null, // { rowIndex, locale }
+    confirm: null, // { title, text, confirmLabel, onConfirm }
+    modalHistory: [],
+    modalError: '',
+  };
+
+  function tr(key, params, fallback) {
+    return (window.SfI18n && window.SfI18n.t(key, params, fallback)) || fallback || key;
+  }
+
+  function esc(s) {
+    return App.esc(s);
+  }
+
+  function draftId(locale, key) {
+    return locale + '::' + key;
+  }
+
+  function errText(code, expected) {
+    if (code === 'argument_mismatch') {
+      return tr('translationEditor.errors.argument_mismatch', { expected: expected || '' }, 'Подстановки должны совпадать с исходником: ' + (expected || ''));
+    }
+    return tr('translationEditor.errors.' + code, null, tr('translationEditor.errors.generic', null, 'Не удалось выполнить операцию'));
+  }
+
+  function parseHashView() {
+    var raw = window.location.hash || '';
+    var qIdx = raw.indexOf('?');
+    var sp = new URLSearchParams(qIdx === -1 ? '' : raw.slice(qIdx + 1));
+    var section = sp.get('section') || ALL_SECTIONS;
+    var filter = sp.get('filter') || 'all';
+    if (['all', 'modified', 'untranslated', 'stale'].indexOf(filter) === -1) filter = 'all';
+    var query = sp.get('q') || '';
+    var page = Math.max(1, parseInt(sp.get('page') || '1', 10) || 1);
+    var locs = (sp.get('locales') || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s && s !== 'ru'; });
+    if (!locs.length) locs = ['en', 'uz'];
+    if (locs.length > MAX_LOCALES) locs = locs.slice(0, MAX_LOCALES);
+    state.view = { section: section, filter: filter, query: query, page: page, locales: locs };
+  }
+
+  function pushHashView(replace) {
+    var sp = new URLSearchParams();
+    if (state.view.section && state.view.section !== ALL_SECTIONS) sp.set('section', state.view.section);
+    if (state.view.filter && state.view.filter !== 'all') sp.set('filter', state.view.filter);
+    if (state.view.query && state.view.query.trim()) sp.set('q', state.view.query.trim());
+    if (state.view.page > 1) sp.set('page', String(state.view.page));
+    if (state.view.locales.length) sp.set('locales', state.view.locales.join(','));
+    var qs = sp.toString();
+    var target = '#/translations' + (qs ? '?' + qs : '');
+    if (window.location.hash !== target) {
+      if (replace) history.replaceState(null, '', target);
+      else window.location.hash = target;
+    }
+  }
+
+  function langName(code) {
+    var found = state.languages.find(function (l) { return l.locale === code; });
+    return found ? found.name : code.toUpperCase();
+  }
+
+  function highlightHtml(text, query) {
+    var q = String(query || '').trim().toLowerCase();
+    if (!q || !text) return esc(text);
+    var tokens = q.split(/\s+/).filter(Boolean);
+    if (!tokens.length) return esc(text);
+    var lower = String(text).toLowerCase();
+    var marks = new Array(text.length);
+    for (var i = 0; i < tokens.length; i++) {
+      var tok = tokens[i];
+      var from = 0;
+      while (from < lower.length) {
+        var idx = lower.indexOf(tok, from);
+        if (idx === -1) break;
+        for (var j = idx; j < idx + tok.length; j++) marks[j] = true;
+        from = idx + tok.length;
+      }
+    }
+    var out = '';
+    var s = 0;
+    while (s < text.length) {
+      var m = Boolean(marks[s]);
+      var e = s + 1;
+      while (e < text.length && Boolean(marks[e]) === m) e++;
+      var chunk = esc(text.slice(s, e));
+      out += m ? '<mark class="tr-mark">' + chunk + '</mark>' : chunk;
+      s = e;
+    }
+    return out;
+  }
+
+  function placeholderList(text) {
+    var out = [];
+    var re = /\{([a-zA-Z_][a-zA-Z0-9_]*)(?:,|\})/g;
+    var m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      if (out.indexOf(m[1]) === -1) out.push(m[1]);
+    }
+    return out;
+  }
+
+  function schedulePoll() {
+    clearTimeout(state.pollTimer);
+    if (state.job && state.job.status === 'running' && !state.job.stale) {
+      state.pollTimer = setTimeout(pollJob, POLL_MS);
+    }
+  }
+
+  async function pollJob() {
+    try {
+      var res = await App.apiJson('/translations/auto');
+      var prevStatus = state.job && state.job.status;
+      state.job = res.job || null;
+      if (prevStatus === 'running' && state.job && state.job.status !== 'running') {
+        await fetchList(true);
+      } else {
+        render();
+      }
+      schedulePoll();
+    } catch (e) {
+      schedulePoll();
+    }
+  }
+
+  async function fetchList(silent) {
+    if (!silent) {
+      state.loading = true;
+      render();
+    }
+    var sp = new URLSearchParams();
+    sp.set('section', state.view.section);
+    sp.set('filter', state.view.filter);
+    if (state.view.query) sp.set('q', state.view.query);
+    sp.set('page', String(state.view.page));
+    sp.set('locales', state.view.locales.join(','));
+    try {
+      var data = await App.apiJson('/translations?' + sp.toString());
+      state.actor = data.actor || state.actor;
+      state.languages = data.languages || [];
+      state.hidden = data.hidden || [];
+      state.nightly = Boolean(data.nightly);
+      state.job = data.job || null;
+      state.categories = data.categories || [];
+      state.rows = data.rows || [];
+      state.candidateCounts = data.candidateCounts || {};
+      state.total = data.total || 0;
+      state.page = data.page || 1;
+      state.totalPages = data.totalPages || 1;
+      state.window = data.window || [1];
+      state.view.page = state.page;
+      if (state.actor.canManageLanguages && !state.translators.length) {
+        loadTranslators().catch(function () {});
+      }
+      schedulePoll();
+    } catch (err) {
+      if (err.status === 403) {
+        App.notify(errText('forbidden'), 'error');
+        App.navigate('#/settings');
+      } else {
+        App.notify(err.message || errText('generic'), 'error');
+      }
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
+
+  async function loadTranslators() {
+    if (!state.actor.canManageLanguages) return;
+    var data = await App.apiJson('/translations/translators');
+    state.translators = data.translators || [];
+    render();
+  }
+
+  async function toggleLocaleVisibility(locale, visible) {
+    try {
+      var data = await App.apiJson('/translations', { method: 'PATCH', body: { locale: locale, visible: visible } });
+      state.hidden = data.hidden || [];
+      state.languages.forEach(function (l) {
+        if (l.locale === locale) l.visible = visible;
+      });
+      render();
+    } catch (err) {
+      App.notify(errText(err.body && err.body.error || 'generic'), 'error');
+    }
+  }
+
+  async function toggleNightly(enabled) {
+    try {
+      var data = await App.apiJson('/translations', { method: 'PATCH', body: { nightly: enabled } });
+      state.nightly = Boolean(data.nightly);
+      render();
+    } catch (err) {
+      App.notify(errText(err.body && err.body.error || 'generic'), 'error');
+    }
+  }
+
+  function confirmWholeTranslate(locale) {
+    var lang = state.languages.find(function (l) { return l.locale === locale; });
+    if (!lang) return;
+    var count = lang.missing + lang.stale;
+    state.confirm = {
+      title: tr('translationEditor.languages.confirmTitle', { language: lang.name, count: count }),
+      text: tr('translationEditor.languages.confirmText'),
+      confirmLabel: tr('translationEditor.languages.confirmStart'),
+      onConfirm: function () { startWholeTranslate(locale); },
+    };
+    render();
+  }
+
+  async function startWholeTranslate(locale) {
+    try {
+      var data = await App.apiJson('/translations/auto', { method: 'POST', body: { whole: true, locale: locale } });
+      state.job = data.job || null;
+      schedulePoll();
+      render();
+    } catch (err) {
+      var code = (err.body && err.body.error) || 'startFailed';
+      App.notify(code === 'startFailed' ? tr('translationEditor.languages.startFailed') : errText(code), 'error');
+    }
+  }
+
+  async function stopWholeTranslate() {
+    try {
+      var data = await App.apiJson('/translations/auto', { method: 'DELETE' });
+      state.job = data.job || null;
+      render();
+    } catch (err) {
+      App.notify(errText(err.body && err.body.error || 'generic'), 'error');
+    }
+  }
+
+  function sleepMs(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  async function runBatchDrafts(locale) {
+    if (state.autoRun.running) return;
+    state.autoRun = { running: true, stop: false, locale: locale, done: 0, total: 0, waitingSec: 0 };
+    render();
+    try {
+      var sp = new URLSearchParams({
+        candidates: '1',
+        locale: locale,
+        section: state.view.section,
+        filter: state.view.filter,
+      });
+      if (state.view.query) sp.set('q', state.view.query);
+      var meta = await App.apiJson('/translations/auto?' + sp.toString());
+      var keys = meta.candidates || [];
+      if (!keys.length) {
+        App.notify(tr('translationEditor.errors.nothing_to_translate'), 'info');
+        return;
+      }
+      state.autoRun.total = keys.length;
+      render();
+      var acceptedTotal = 0;
+      var rejectedTotal = 0;
+      var skippedTotal = 0;
+
+      for (var i = 0; i < keys.length; i += AUTO_BATCH) {
+        if (state.autoRun.stop) break;
+        var chunk = keys.slice(i, i + AUTO_BATCH);
+        var sent = false;
+        while (!sent && !state.autoRun.stop) {
+          try {
+            var res = await App.apiJson('/translations/auto', {
+              method: 'POST',
+              body: { locale: locale, keys: chunk },
+            });
+            sent = true;
+            var acc = res.accepted || {};
+            Object.keys(acc).forEach(function (k) {
+              state.drafts[draftId(locale, k)] = { locale: locale, key: k, value: acc[k] };
+              acceptedTotal++;
+            });
+            rejectedTotal += (res.rejected || []).length;
+            skippedTotal += Number(res.skippedManual || 0);
+            state.autoRun.done = Math.min(keys.length, i + chunk.length);
+            render();
+          } catch (err) {
+            if (err.status === 429) {
+              var wait = Number((err.body && err.body.retryAfter) || 15);
+              while (wait > 0 && !state.autoRun.stop) {
+                state.autoRun.waitingSec = wait;
+                render();
+                await sleepMs(1000);
+                wait--;
+              }
+              state.autoRun.waitingSec = 0;
+              render();
+            } else {
+              App.notify(errText((err.body && err.body.error) || 'ai_failed'), 'error');
+              state.autoRun.stop = true;
+              break;
+            }
+          }
+        }
+      }
+      if (state.autoRun.stop) {
+        App.notify(tr('translationEditor.toasts.autoStopped', { done: state.autoRun.done, total: state.autoRun.total }), 'info');
+      } else {
+        App.notify(tr('translationEditor.toasts.autoDone', { count: acceptedTotal }), 'success');
+        if (rejectedTotal > 0) App.notify(tr('translationEditor.toasts.autoRejected', { count: rejectedTotal }), 'info');
+        if (skippedTotal > 0) App.notify(tr('translationEditor.toasts.autoSkipped', { count: skippedTotal }), 'info');
+      }
+    } finally {
+      state.autoRun = { running: false, stop: false, locale: '', done: 0, total: 0, waitingSec: 0 };
+      render();
+    }
+  }
+
+  async function saveSingleCell(locale, key, value, keep) {
+    var data = await App.apiJson('/translations', {
+      method: 'PUT',
+      body: { locale: locale, key: key, value: value, keep: Boolean(keep) },
+    });
+    delete state.drafts[draftId(locale, key)];
+    return data;
+  }
+
+  async function saveAllDrafts() {
+    var list = Object.values(state.drafts);
+    if (!list.length) return;
+    try {
+      var res = await App.apiJson('/translations', {
+        method: 'PUT',
+        body: { items: list.map(function (d) { return { locale: d.locale, key: d.key, value: d.value }; }) },
+      });
+      var okCount = 0;
+      (res.results || []).forEach(function (item) {
+        if (item.ok) {
+          delete state.drafts[draftId(item.locale, item.key)];
+          okCount++;
+        } else if (item.locale && item.key && state.drafts[draftId(item.locale, item.key)]) {
+          state.drafts[draftId(item.locale, item.key)].error = errText(item.code, item.expected);
+        }
+      });
+      App.notify(tr('translationEditor.toasts.savedMany', { count: okCount }), okCount ? 'success' : 'error');
+      await fetchList(true);
+    } catch (err) {
+      App.notify(errText((err.body && err.body.error) || 'generic'), 'error');
+    }
+  }
+
+  async function openCellModal(rowIndex, locale) {
+    var row = state.rows[rowIndex];
+    if (!row) return;
+    state.modal = { rowIndex: rowIndex, locale: locale };
+    state.modalError = '';
+    state.modalHistory = [];
+    render();
+    try {
+      var data = await App.apiJson('/translations/history?locale=' + encodeURIComponent(locale) + '&key=' + encodeURIComponent(row.key) + '&limit=20');
+      if (state.modal && state.modal.rowIndex === rowIndex && state.modal.locale === locale) {
+        state.modalHistory = data.items || [];
+        renderModalOnly();
+      }
+    } catch (e) { /* история необязательна */ }
+    setTimeout(function () {
+      var ta = document.getElementById('tr-modal-textarea');
+      if (ta) ta.focus();
+    }, 20);
+  }
+
+  function closeModal() {
+    state.modal = null;
+    state.modalError = '';
+    render();
+  }
+
+  function renderJobBanner() {
+    var job = state.job;
+    if (!job) return '';
+    if (job.status !== 'running' && job.id && job.id === state.dismissedJobId) return '';
+    var name = langName(job.locale);
+    var pct = job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0;
+    var cls = 'tr-job-bar';
+    var msg = '';
+    var actions = '';
+
+    if (job.status === 'running' && !job.stale) {
+      cls += ' is-running';
+      msg = job.stopRequested
+        ? tr('translationEditor.languages.jobStopping')
+        : (job.retrying ? tr('translationEditor.languages.jobRetrying') : tr('translationEditor.languages.jobRunning', { language: name, done: job.done, total: job.total }));
+      if (state.actor.canManageLanguages && !job.stopRequested) {
+        actions = '<button type="button" class="btn btn-outline btn-sm" data-tr-act="job-stop">' + esc(tr('translationEditor.actions.stop')) + '</button>';
+      }
+    } else if (job.status === 'done') {
+      cls += ' is-done';
+      msg = tr('translationEditor.languages.jobDone', { language: name, done: job.done, rejected: job.rejected });
+      actions = '<button type="button" class="btn btn-outline btn-sm" data-tr-act="job-dismiss">' + esc(tr('translationEditor.languages.dismiss')) + '</button>';
+    } else {
+      cls += ' is-failed';
+      msg = job.status === 'failed'
+        ? tr('translationEditor.languages.jobFailed', { language: name, done: job.done, total: job.total }) + ' ' + tr('translationEditor.languages.jobErrors.' + (job.errorCode || 'internal'))
+        : tr('translationEditor.languages.jobInterrupted', { language: name, done: job.done, total: job.total });
+      if (state.actor.canManageLanguages) {
+        actions += '<button type="button" class="btn btn-primary btn-sm" data-tr-act="job-continue" data-locale="' + esc(job.locale) + '">' + esc(tr('translationEditor.languages.continue')) + '</button>';
+      }
+      actions += '<button type="button" class="btn btn-outline btn-sm" data-tr-act="job-dismiss">' + esc(tr('translationEditor.languages.dismiss')) + '</button>';
+    }
+    return '<div class="' + cls + '" role="status">'
+      + '<div class="tr-job-info"><span>' + esc(msg) + '</span>'
+      + '<div class="tr-job-progress"><span style="width:' + pct + '%"></span></div></div>'
+      + '<div class="tr-job-actions">' + actions + '</div></div>';
+  }
+
+  function renderLanguagesPanel() {
+    var readyCount = state.languages.filter(function (l) { return l.missing === 0; }).length;
+    var hiddenCount = state.languages.filter(function (l) { return !l.visible; }).length;
+    var summary = tr('translationEditor.languages.summary', {
+      total: state.languages.length,
+      ready: readyCount,
+      hidden: hiddenCount,
+    });
+    var canManage = state.actor.canManageLanguages;
+    var jobLive = state.job && state.job.status === 'running' && !state.job.stale;
+
+    var cards = state.languages.map(function (lang) {
+      var isRu = lang.locale === 'ru';
+      var statusText = lang.missing === 0
+        ? tr('translationEditor.languages.complete')
+        : tr('translationEditor.languages.progress', { percent: lang.percent, missing: lang.missing });
+      var staleBadge = lang.stale > 0
+        ? '<span class="tr-badge tr-badge--warn">' + esc(tr('translationEditor.languages.outdated', { count: lang.stale })) + '</span>'
+        : '';
+      var seoBadge = lang.indexed
+        ? '<span class="tr-badge tr-badge--ok">' + esc(tr('translationEditor.languages.indexed')) + '</span>'
+        : '<span class="tr-badge">' + esc(tr('translationEditor.languages.noindex')) + '</span>';
+      var visToggle = isRu
+        ? '<span class="tr-badge tr-badge--info">' + esc(tr('common.yes', null, 'Да')) + '</span>'
+        : '<label class="toggle" title="' + esc(tr('translationEditor.languages.show')) + '">'
+          + '<input type="checkbox" data-tr-vis="' + esc(lang.locale) + '"' + (lang.visible ? ' checked' : '') + (canManage ? '' : ' disabled') + '>'
+          + '<span class="toggle-slider"></span></label>';
+      var translateBtn = (!isRu && canManage && (lang.missing > 0 || lang.stale > 0))
+        ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="whole-translate" data-locale="' + esc(lang.locale) + '"' + (jobLive ? ' disabled' : '') + '>' + esc(tr('translationEditor.languages.translate')) + '</button>'
+        : '';
+
+      return '<div class="tr-lang-card">'
+        + '<div class="tr-lang-card-top">'
+        + '<div class="tr-lang-name"><strong>' + esc(lang.name) + '</strong><span class="tr-lang-code">' + esc(lang.locale) + '</span></div>'
+        + visToggle
+        + '</div>'
+        + '<div class="tr-lang-badges">' + seoBadge + staleBadge + '</div>'
+        + '<div class="tr-lang-meter"><span style="width:' + lang.percent + '%"></span></div>'
+        + '<div class="tr-lang-meta">' + esc(statusText) + '</div>'
+        + (translateBtn ? '<div class="tr-lang-actions">' + translateBtn + '</div>' : '')
+        + '</div>';
+    }).join('');
+
+    return '<div class="tr-panel">'
+      + '<button type="button" class="tr-panel-toggle" data-tr-act="toggle-panel" aria-expanded="' + String(state.panelOpen) + '">'
+      + '<div class="tr-panel-title"><strong>' + esc(tr('translationEditor.languages.title')) + '</strong><span>' + esc(summary) + '</span></div>'
+      + '<span>' + (state.panelOpen ? '▲' : '▼') + '</span></button>'
+      + '<div class="tr-panel-body"' + (state.panelOpen ? '' : ' hidden') + '>'
+      + renderJobBanner()
+      + '<p class="tr-subtitle">' + esc(tr('translationEditor.languages.hint')) + (canManage ? '' : ' ' + esc(tr('translationEditor.languages.readOnly'))) + '</p>'
+      + '<div class="tr-nightly-row">'
+      + '<div class="tr-nightly-copy"><strong>' + esc(tr('translationEditor.languages.autoNew')) + '</strong><span>' + esc(tr('translationEditor.languages.autoNewHint')) + '</span></div>'
+      + '<label class="toggle"><input type="checkbox" data-tr-nightly' + (state.nightly ? ' checked' : '') + (canManage ? '' : ' disabled') + '><span class="toggle-slider"></span></label>'
+      + '</div>'
+      + '<div class="tr-lang-grid">' + cards + '</div>'
+      + '</div></div>';
+  }
+
+  function renderTranslatorsPanel() {
+    if (!state.actor.canManageLanguages) return '';
+    var listHtml = state.translators.length
+      ? state.translators.map(function (u) {
+        return '<div class="tr-translator-row">'
+          + '<span><strong>' + esc(u.username) + '</strong>' + (u.email ? ' · ' + esc(u.email) : '') + '</span>'
+          + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="revoke-translator" data-login="' + esc(u.username) + '">' + esc(tr('translationEditor.translators.revoke')) + '</button>'
+          + '</div>';
+      }).join('')
+      : '<p class="tr-subtitle">' + esc(tr('translationEditor.translators.empty')) + '</p>';
+
+    return '<div class="tr-panel">'
+      + '<button type="button" class="tr-panel-toggle" data-tr-act="toggle-translators" aria-expanded="' + String(state.translatorsOpen) + '">'
+      + '<div class="tr-panel-title"><strong>' + esc(tr('translationEditor.translators.title')) + '</strong><span>' + esc(tr('translationEditor.translators.description')) + '</span></div>'
+      + '<span>' + (state.translatorsOpen ? '▲' : '▼') + '</span></button>'
+      + '<div class="tr-panel-body"' + (state.translatorsOpen ? '' : ' hidden') + '>'
+      + '<form class="tr-translators-form" id="tr-translator-form">'
+      + '<input type="text" id="tr-translator-input" placeholder="' + esc(tr('translationEditor.translators.placeholder')) + '">'
+      + '<button type="submit" class="btn btn-primary btn-sm">' + esc(tr('translationEditor.translators.grant')) + '</button>'
+      + '</form>'
+      + '<div class="tr-translators-list">' + listHtml + '</div>'
+      + '</div></div>';
+  }
+
+  function renderCellBadges(cell, draft) {
+    var out = [];
+    if (draft) out.push('<span class="tr-badge tr-badge--info">' + esc(tr('translationEditor.rowState.draft')) + '</span>');
+    if (draft && draft.error) out.push('<span class="tr-badge tr-badge--err">!</span>');
+    if (cell.manual) out.push('<span class="tr-badge tr-badge--ok">' + esc(tr('translationEditor.rowState.modified')) + '</span>');
+    else if (cell.automatic) out.push('<span class="tr-badge">' + esc(tr('translationEditor.rowState.automatic')) + '</span>');
+    if (cell.stale) out.push('<span class="tr-badge tr-badge--warn">' + esc(tr('translationEditor.rowState.stale')) + '</span>');
+    if (cell.untranslated && !draft) out.push('<span class="tr-badge tr-badge--err">' + esc(tr('translationEditor.rowState.untranslated')) + '</span>');
+    return out.length ? '<span class="tr-cell-badges">' + out.join('') + '</span>' : '';
+  }
+
+  function renderEditor() {
+    var filterBtns = ['all', 'modified', 'untranslated', 'stale'].map(function (f) {
+      return '<button type="button" class="tr-filter-btn' + (state.view.filter === f ? ' is-active' : '') + '" data-tr-filter="' + f + '">'
+        + esc(tr('translationEditor.filters.' + f)) + '</button>';
+    }).join('');
+
+    var pickerList = state.languages.filter(function (l) { return l.locale !== 'ru'; }).map(function (l) {
+      var checked = state.view.locales.indexOf(l.locale) !== -1;
+      var disabled = !checked && state.view.locales.length >= MAX_LOCALES;
+      return '<label class="tr-picker-item"><input type="checkbox" data-tr-pick="' + esc(l.locale) + '"' + (checked ? ' checked' : '') + (disabled ? ' disabled' : '') + '>'
+        + '<span>' + esc(l.name) + ' (' + esc(l.locale.toUpperCase()) + ')</span></label>';
+    }).join('');
+
+    var picker = '<div class="tr-picker">'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="toggle-picker">'
+      + esc(tr('translationEditor.languagePicker.button', { list: state.view.locales.map(function (c) { return c.toUpperCase(); }).join(', ') }))
+      + '</button>'
+      + '<div class="tr-picker-pop"' + (state.pickerOpen ? '' : ' hidden') + '>'
+      + '<strong>' + esc(tr('translationEditor.languagePicker.title')) + '</strong>'
+      + '<span class="tr-subtitle">' + esc(tr('translationEditor.languagePicker.hint', { max: MAX_LOCALES })) + '</span>'
+      + '<div class="tr-picker-list">' + pickerList + '</div>'
+      + '</div></div>';
+
+    var totalAll = state.categories.reduce(function (s, c) { return s + c.count; }, 0);
+    var catItems = '<button type="button" class="tr-cat-btn' + (state.view.section === ALL_SECTIONS ? ' is-active' : '') + '" data-tr-cat="' + ALL_SECTIONS + '">'
+      + '<span>' + esc(tr('translationEditor.categories.all')) + '</span><span class="tr-cat-count">' + totalAll + '</span></button>'
+      + state.categories.map(function (c) {
+        return '<button type="button" class="tr-cat-btn' + (state.view.section === c.id ? ' is-active' : '') + '" data-tr-cat="' + esc(c.id) + '">'
+          + '<span>' + esc(c.label) + '</span><span class="tr-cat-count">' + c.count + '</span></button>';
+      }).join('');
+
+    var autoStrip = '';
+    if (state.autoRun.running) {
+      var autoText = state.autoRun.waitingSec > 0
+        ? tr('translationEditor.autoWaiting', { seconds: state.autoRun.waitingSec })
+        : tr('translationEditor.autoBusy', { done: state.autoRun.done, total: state.autoRun.total });
+      autoStrip = '<span class="tr-badge tr-badge--info">' + esc(autoText) + '</span>'
+        + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="auto-stop">' + esc(tr('translationEditor.actions.stop')) + '</button>';
+    } else {
+      autoStrip = state.view.locales.map(function (loc) {
+        var missing = Object.prototype.hasOwnProperty.call(state.candidateCounts, loc)
+          ? Number(state.candidateCounts[loc]) || 0
+          : 0;
+        return '<button type="button" class="btn btn-outline btn-sm" data-tr-act="auto-batch" data-locale="' + esc(loc) + '"' + (missing === 0 ? ' disabled' : '') + '>'
+          + esc(tr('translationEditor.actions.autoBatch', { language: loc.toUpperCase(), count: missing }))
+          + '</button>';
+      }).join('');
+    }
+
+    var thead = '<tr><th class="tr-key-cell">Ключ</th><th>RU (исходник)</th>'
+      + state.view.locales.map(function (loc) {
+        return '<th>' + esc(langName(loc)) + ' (' + esc(loc.toUpperCase()) + ')</th>';
+      }).join('')
+      + '</tr>';
+
+    var bodyHtml = '';
+    if (state.loading) {
+      bodyHtml = '<tr><td colspan="' + (2 + state.view.locales.length) + '" class="tr-empty">' + esc(tr('translationEditor.loading')) + '</td></tr>';
+    } else if (!state.rows.length) {
+      bodyHtml = '<tr><td colspan="' + (2 + state.view.locales.length) + '" class="tr-empty">' + esc(tr('translationEditor.empty')) + '</td></tr>';
+    } else {
+      bodyHtml = state.rows.map(function (row, idx) {
+        var ruDraft = state.drafts[draftId('ru', row.key)];
+        var ruVal = ruDraft ? ruDraft.value : row.ru;
+        var ruCell = '<td><button type="button" class="tr-cell-btn" data-tr-edit="' + idx + '" data-locale="ru">'
+          + '<span class="tr-cell-text">' + highlightHtml(ruVal, state.view.query) + '</span>'
+          + (row.ruModified ? '<span class="tr-cell-badges"><span class="tr-badge tr-badge--ok">' + esc(tr('translationEditor.rowState.modified')) + '</span></span>' : '')
+          + '</button></td>';
+
+        var targetCells = state.view.locales.map(function (loc) {
+          var cell = row.cells[loc] || { value: null, manual: false, automatic: false, untranslated: true, stale: false };
+          var draft = state.drafts[draftId(loc, row.key)];
+          var shown = draft ? draft.value : (cell.value || '');
+          var textHtml = shown
+            ? '<span class="tr-cell-text">' + highlightHtml(shown, state.view.query) + '</span>'
+            : '<span class="tr-cell-placeholder">—</span>';
+          return '<td><button type="button" class="tr-cell-btn" data-tr-edit="' + idx + '" data-locale="' + esc(loc) + '">'
+            + textHtml + renderCellBadges(cell, draft) + '</button></td>';
+        }).join('');
+
+        return '<tr><td class="tr-key-cell"><span class="tr-key-code">' + highlightHtml(row.key, state.view.query) + '</span></td>'
+          + ruCell + targetCells + '</tr>';
+      }).join('');
+    }
+
+    var from = state.total === 0 ? 0 : ((state.page - 1) * 100) + 1;
+    var to = Math.min(state.total, state.page * 100);
+    var pagerBtns = '<button type="button" class="tr-page-btn" data-tr-page="' + (state.page - 1) + '"' + (state.page <= 1 ? ' disabled' : '') + '>←</button>'
+      + state.window.map(function (item) {
+        if (item === 'ellipsis') return '<span class="tr-subtitle">…</span>';
+        return '<button type="button" class="tr-page-btn' + (item === state.page ? ' is-active' : '') + '" data-tr-page="' + item + '">' + item + '</button>';
+      }).join('')
+      + '<button type="button" class="tr-page-btn" data-tr-page="' + (state.page + 1) + '"' + (state.page >= state.totalPages ? ' disabled' : '') + '>→</button>';
+
+    return '<div class="tr-panel">'
+      + '<div class="tr-toolbar">'
+      + '<input type="search" class="tr-search" id="tr-search-input" value="' + esc(state.view.query) + '" placeholder="' + esc(tr('translationEditor.searchPlaceholder')) + '">'
+      + picker
+      + '</div>'
+      + '<div class="tr-filters" style="margin-top:10px">' + filterBtns + '</div>'
+      + (state.view.query ? '<p class="tr-subtitle" style="margin-top:8px">' + esc(tr('translationEditor.searchScope')) + '</p>' : '')
+      + '</div>'
+      + '<div class="tr-layout">'
+      + '<div class="tr-cats-mobile-bar"><button type="button" class="btn btn-outline btn-sm" data-tr-act="toggle-cats">' + esc(tr('translationEditor.sections')) + '</button></div>'
+      + '<div class="tr-cats' + (state.catsOpen ? ' is-open' : '') + '">' + catItems + '</div>'
+      + '<div class="tr-content">'
+      + '<div class="tr-notes"><span>' + esc(tr('translationEditor.sourceNote')) + ' · ' + esc(tr('translationEditor.autoScope')) + '</span>'
+      + '<div class="tr-auto-strip">' + autoStrip + '</div></div>'
+      + '<div class="tr-table-wrap"><table class="tr-table"><thead>' + thead + '</thead><tbody>' + bodyHtml + '</tbody></table></div>'
+      + '<div class="tr-pager"><span>' + esc(tr('translationEditor.range', { from: from, to: to, total: state.total })) + '</span>'
+      + '<div class="tr-pager-btns">' + pagerBtns + '</div></div>'
+      + '</div></div>';
+  }
+
+  function renderStickySave() {
+    var count = Object.keys(state.drafts).length;
+    if (!count) return '<div class="tr-sticky-save" hidden></div>';
+    return '<div class="tr-sticky-save" role="region">'
+      + '<strong>' + esc(tr('translationEditor.rowState.draft')) + ': ' + count + '</strong>'
+      + '<div class="tr-job-actions">'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="discard-all">' + esc(tr('translationEditor.actions.discard')) + '</button>'
+      + '<button type="button" class="btn btn-primary btn-sm" data-tr-act="save-all">' + esc(tr('translationEditor.actions.saveAll', { count: count })) + '</button>'
+      + '</div></div>';
+  }
+
+  function renderModalInner() {
+    if (!state.modal) return '';
+    var row = state.rows[state.modal.rowIndex];
+    if (!row) return '';
+    var locale = state.modal.locale;
+    var isRu = locale === 'ru';
+    var cell = isRu
+      ? { value: row.ru, manual: row.ruModified, stale: false, automatic: false, untranslated: false }
+      : (row.cells[locale] || { value: '', manual: false, stale: false, automatic: false, untranslated: true });
+    var draft = state.drafts[draftId(locale, row.key)];
+    var currentVal = draft ? draft.value : (cell.value || '');
+    var placeholders = placeholderList(row.ru);
+
+    var historyHtml = state.modalHistory.length
+      ? state.modalHistory.map(function (h) {
+        return '<div class="tr-history-item">'
+          + '<span><strong>' + esc(h.action === 'reset' ? tr('translationEditor.historyActionReset') : tr('translationEditor.historyActionUpdate')) + '</strong> · '
+          + esc(h.userName || (h.automatic ? 'AI' : '—')) + ' · ' + esc(App.formatDateTime(h.createdAt)) + '</span>'
+          + (h.after != null ? '<span>' + esc(h.after) + '</span>' : '')
+          + '</div>';
+      }).join('')
+      : '<span class="tr-subtitle">' + esc(tr('translationEditor.noHistory')) + '</span>';
+
+    return '<div class="tr-modal" role="dialog" aria-modal="true">'
+      + '<div class="tr-modal-head">'
+      + '<div><h3>' + esc(langName(locale)) + ' (' + esc(locale.toUpperCase()) + ')</h3><span class="tr-key-code">' + esc(row.key) + '</span></div>'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="modal-close">' + esc(tr('common.close')) + '</button>'
+      + '</div>'
+      + '<div class="tr-modal-ref"><strong>RU:</strong> ' + esc(row.ru) + (isRu && row.ruBase !== row.ru ? '<br><span class="tr-modal-hint">' + esc(tr('translationEditor.original', { text: row.ruBase })) + '</span>' : '') + '</div>'
+      + (cell.stale ? '<div class="tr-modal-hint">' + esc(tr('translationEditor.staleHint')) + '</div>' : '')
+      + '<textarea id="tr-modal-textarea" spellcheck="true">' + esc(currentVal) + '</textarea>'
+      + (placeholders.length ? '<div class="tr-modal-hint">' + esc(tr('translationEditor.placeholders', { list: placeholders.map(function (p) { return '{' + p + '}'; }).join(', ') })) + '</div>' : '')
+      + (state.modalError ? '<div class="tr-modal-err" role="alert">' + esc(state.modalError) + '</div>' : '')
+      + '<div class="tr-modal-actions">'
+      + '<div class="tr-modal-actions-group">'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="modal-prev"' + (state.modal.rowIndex <= 0 ? ' disabled' : '') + '>' + esc(tr('translationEditor.actions.prev')) + '</button>'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="modal-next"' + (state.modal.rowIndex >= state.rows.length - 1 ? ' disabled' : '') + '>' + esc(tr('translationEditor.actions.next')) + '</button>'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="modal-copy">' + esc(tr('translationEditor.actions.copyLink')) + '</button>'
+      + '</div>'
+      + '<div class="tr-modal-actions-group">'
+      + (!isRu ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="modal-keep">' + esc(tr('translationEditor.actions.keep')) + '</button>' : '')
+      + (!isRu ? '<button type="button" class="btn btn-outline btn-sm" data-tr-act="modal-auto">' + esc(tr('translationEditor.actions.auto')) + '</button>' : '')
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="modal-reset">' + esc(tr('translationEditor.actions.reset')) + '</button>'
+      + '<button type="button" class="btn btn-primary btn-sm" data-tr-act="modal-save">' + esc(tr('translationEditor.actions.save')) + '</button>'
+      + '<button type="button" class="btn btn-primary btn-sm" data-tr-act="modal-save-next">' + esc(tr('translationEditor.actions.saveNext')) + '</button>'
+      + '</div></div>'
+      + '<div class="tr-history-list"><strong>' + esc(tr('translationEditor.historyTitle')) + '</strong>' + historyHtml + '</div>'
+      + '</div>';
+  }
+
+  function renderModalOnly() {
+    var wrap = document.getElementById('tr-modal-wrap');
+    if (wrap && state.modal) {
+      var ta = document.getElementById('tr-modal-textarea');
+      var savedVal = ta ? ta.value : null;
+      wrap.innerHTML = renderModalInner();
+      var taNext = document.getElementById('tr-modal-textarea');
+      if (taNext && savedVal !== null) taNext.value = savedVal;
+    }
+  }
+
+  function renderConfirmModal() {
+    if (!state.confirm) return '';
+    return '<div class="tr-modal-backdrop" id="tr-confirm-wrap">'
+      + '<div class="tr-modal" role="dialog" aria-modal="true" style="width:min(480px,100%)">'
+      + '<div class="tr-modal-head"><h3>' + esc(state.confirm.title) + '</h3></div>'
+      + '<p class="tr-subtitle">' + esc(state.confirm.text) + '</p>'
+      + '<div class="tr-modal-actions" style="justify-content:flex-end">'
+      + '<button type="button" class="btn btn-outline btn-sm" data-tr-act="confirm-cancel">' + esc(tr('common.cancel')) + '</button>'
+      + '<button type="button" class="btn btn-primary btn-sm" data-tr-act="confirm-ok">' + esc(state.confirm.confirmLabel) + '</button>'
+      + '</div></div></div>';
+  }
+
+  function render() {
+    var root = document.getElementById('translations-root');
+    if (!root) return;
+    var activeEl = document.activeElement;
+    var keepSearchFocus = activeEl && activeEl.id === 'tr-search-input';
+    var selStart = keepSearchFocus ? activeEl.selectionStart : null;
+
+    root.innerHTML = '<div class="tr-root" data-no-translate>'
+      + '<div class="tr-head"><h1>' + esc(tr('translationEditor.title')) + '</h1>'
+      + '<p class="tr-subtitle">' + esc(tr('translationEditor.description')) + '</p></div>'
+      + renderLanguagesPanel()
+      + renderTranslatorsPanel()
+      + renderEditor()
+      + renderStickySave()
+      + '<div class="tr-modal-backdrop" id="tr-modal-wrap"' + (state.modal ? '' : ' hidden') + '>' + renderModalInner() + '</div>'
+      + renderConfirmModal()
+      + '</div>';
+
+    if (keepSearchFocus) {
+      var nextSearch = document.getElementById('tr-search-input');
+      if (nextSearch) {
+        nextSearch.focus();
+        if (selStart != null) try { nextSearch.setSelectionRange(selStart, selStart); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  async function handleModalSave(goNext) {
+    if (!state.modal) return;
+    var row = state.rows[state.modal.rowIndex];
+    var ta = document.getElementById('tr-modal-textarea');
+    if (!row || !ta) return;
+    state.modalError = '';
+    try {
+      await saveSingleCell(state.modal.locale, row.key, ta.value, false);
+      App.notify(tr('translationEditor.toasts.saved'), 'success');
+      var nextIdx = state.modal.rowIndex + 1;
+      var locale = state.modal.locale;
+      await fetchList(true);
+      if (goNext && nextIdx < state.rows.length) {
+        openCellModal(nextIdx, locale);
+      } else {
+        closeModal();
+      }
+    } catch (err) {
+      state.modalError = errText((err.body && err.body.error) || 'generic', err.body && err.body.expected);
+      renderModalOnly();
+    }
+  }
+
+  function wire() {
+    if (state.wired) return;
+    state.wired = true;
+    var root = document.getElementById('translations-root');
+    if (!root) return;
+
+    root.addEventListener('click', function (e) {
+      if (e.target && e.target.id === 'tr-modal-wrap' && state.modal) {
+        closeModal();
+        return;
+      }
+      if (state.pickerOpen && !e.target.closest('.tr-picker')) {
+        state.pickerOpen = false;
+        render();
+        return;
+      }
+      var editBtn = e.target.closest('[data-tr-edit]');
+      if (editBtn) {
+        openCellModal(Number(editBtn.dataset.trEdit), editBtn.dataset.locale);
+        return;
+      }
+      var filterBtn = e.target.closest('[data-tr-filter]');
+      if (filterBtn) {
+        state.view.filter = filterBtn.dataset.trFilter;
+        state.view.page = 1;
+        pushHashView(true);
+        fetchList(false);
+        return;
+      }
+      var catBtn = e.target.closest('[data-tr-cat]');
+      if (catBtn) {
+        state.view.section = catBtn.dataset.trCat;
+        state.view.page = 1;
+        state.catsOpen = false;
+        pushHashView(true);
+        fetchList(false);
+        return;
+      }
+      var pageBtn = e.target.closest('[data-tr-page]');
+      if (pageBtn && !pageBtn.disabled) {
+        state.view.page = Number(pageBtn.dataset.trPage);
+        pushHashView(true);
+        fetchList(false);
+        return;
+      }
+      var actBtn = e.target.closest('[data-tr-act]');
+      if (!actBtn) return;
+      var act = actBtn.dataset.trAct;
+      if (act === 'toggle-panel') { state.panelOpen = !state.panelOpen; render(); }
+      else if (act === 'toggle-translators') { state.translatorsOpen = !state.translatorsOpen; if (state.translatorsOpen) loadTranslators().catch(function () {}); else render(); }
+      else if (act === 'toggle-cats') { state.catsOpen = !state.catsOpen; render(); }
+      else if (act === 'toggle-picker') { state.pickerOpen = !state.pickerOpen; render(); }
+      else if (act === 'whole-translate') confirmWholeTranslate(actBtn.dataset.locale);
+      else if (act === 'job-stop') stopWholeTranslate();
+      else if (act === 'job-continue') startWholeTranslate(actBtn.dataset.locale);
+      else if (act === 'job-dismiss') {
+        if (state.job && state.job.id) {
+          state.dismissedJobId = state.job.id;
+          writeDismissedJobId(state.job.id);
+        }
+        state.job = null;
+        render();
+      }
+      else if (act === 'auto-batch') runBatchDrafts(actBtn.dataset.locale);
+      else if (act === 'auto-stop') { state.autoRun.stop = true; render(); }
+      else if (act === 'save-all') saveAllDrafts();
+      else if (act === 'discard-all') { state.drafts = {}; render(); }
+      else if (act === 'modal-close') closeModal();
+      else if (act === 'modal-save') handleModalSave(false);
+      else if (act === 'modal-save-next') handleModalSave(true);
+      else if (act === 'modal-prev' && state.modal && state.modal.rowIndex > 0) openCellModal(state.modal.rowIndex - 1, state.modal.locale);
+      else if (act === 'modal-next' && state.modal && state.modal.rowIndex < state.rows.length - 1) openCellModal(state.modal.rowIndex + 1, state.modal.locale);
+      else if (act === 'modal-copy' && state.modal) {
+        var r = state.rows[state.modal.rowIndex];
+        var link = location.origin + '/app.html#/translations?q=' + encodeURIComponent(r.key) + '&locales=' + encodeURIComponent(state.view.locales.join(','));
+        navigator.clipboard?.writeText(link).catch(function () {});
+        App.notify(tr('translationEditor.toasts.linkCopied'), 'success');
+      } else if (act === 'modal-keep' && state.modal) {
+        var rk = state.rows[state.modal.rowIndex];
+        saveSingleCell(state.modal.locale, rk.key, rk.ru, true).then(function () {
+          App.notify(tr('translationEditor.toasts.saved'), 'success');
+          fetchList(true);
+          closeModal();
+        }).catch(function (err) {
+          state.modalError = errText((err.body && err.body.error) || 'generic');
+          renderModalOnly();
+        });
+      } else if (act === 'modal-reset' && state.modal) {
+        var rr = state.rows[state.modal.rowIndex];
+        saveSingleCell(state.modal.locale, rr.key, '', false).then(function () {
+          App.notify(tr('translationEditor.toasts.reset'), 'success');
+          fetchList(true);
+          closeModal();
+        }).catch(function (err) {
+          state.modalError = errText((err.body && err.body.error) || 'generic');
+          renderModalOnly();
+        });
+      } else if (act === 'modal-auto' && state.modal) {
+        var ra = state.rows[state.modal.rowIndex];
+        App.apiJson('/translations/auto', {
+          method: 'POST',
+          body: { locale: state.modal.locale, keys: [ra.key] },
+        }).then(function (res) {
+          var val = res.accepted && res.accepted[ra.key];
+          var ta = document.getElementById('tr-modal-textarea');
+          if (val && ta) {
+            ta.value = val;
+            state.drafts[draftId(state.modal.locale, ra.key)] = { locale: state.modal.locale, key: ra.key, value: val };
+            App.notify(tr('translationEditor.toasts.autoDone', { count: 1 }), 'success');
+          } else {
+            state.modalError = tr('translationEditor.toasts.autoRejected', { count: 1 });
+            renderModalOnly();
+          }
+        }).catch(function (err) {
+          state.modalError = errText((err.body && err.body.error) || 'ai_failed');
+          renderModalOnly();
+        });
+      } else if (act === 'confirm-cancel') { state.confirm = null; render(); }
+      else if (act === 'confirm-ok') {
+        var fn = state.confirm && state.confirm.onConfirm;
+        state.confirm = null;
+        render();
+        if (fn) fn();
+      } else if (act === 'revoke-translator') {
+        App.apiJson('/translations/translators', {
+          method: 'POST',
+          body: { login: actBtn.dataset.login, enabled: false },
+        }).then(function (d) {
+          state.translators = d.translators || [];
+          App.notify(tr('translationEditor.translators.revoked'), 'success');
+          render();
+        }).catch(function (err) {
+          App.notify(errText((err.body && err.body.error) || 'generic'), 'error');
+        });
+      }
+    });
+
+    root.addEventListener('change', function (e) {
+      var vis = e.target.closest('[data-tr-vis]');
+      if (vis) { toggleLocaleVisibility(vis.dataset.trVis, vis.checked); return; }
+      var nightly = e.target.closest('[data-tr-nightly]');
+      if (nightly) { toggleNightly(nightly.checked); return; }
+      var pick = e.target.closest('[data-tr-pick]');
+      if (pick) {
+        var code = pick.dataset.trPick;
+        var next = state.view.locales.slice();
+        if (pick.checked) {
+          if (next.indexOf(code) === -1 && next.length < MAX_LOCALES) next.push(code);
+        } else {
+          if (next.length <= 1) { pick.checked = true; return; }
+          next = next.filter(function (c) { return c !== code; });
+        }
+        state.view.locales = next;
+        state.view.page = 1;
+        pushHashView(true);
+        fetchList(false);
+      }
+    });
+
+    root.addEventListener('input', function (e) {
+      if (e.target.id === 'tr-search-input') {
+        clearTimeout(state.searchTimer);
+        var val = e.target.value;
+        state.searchTimer = setTimeout(function () {
+          state.view.query = val.trim();
+          state.view.page = 1;
+          pushHashView(true);
+          fetchList(false);
+        }, 300);
+      }
+    });
+
+    root.addEventListener('submit', function (e) {
+      if (e.target.id === 'tr-translator-form') {
+        e.preventDefault();
+        var inp = document.getElementById('tr-translator-input');
+        var login = inp ? inp.value.trim() : '';
+        if (!login) return;
+        App.apiJson('/translations/translators', { method: 'POST', body: { login: login, enabled: true } })
+          .then(function (d) {
+            state.translators = d.translators || [];
+            App.notify(tr('translationEditor.translators.granted'), 'success');
+            render();
+          })
+          .catch(function (err) {
+            App.notify(errText((err.body && err.body.error) || 'user_not_found'), 'error');
+          });
+      }
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (!state.modal) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeModal(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); handleModalSave(false); }
+      else if (e.altKey && e.key === 'ArrowUp' && state.modal.rowIndex > 0) { e.preventDefault(); openCellModal(state.modal.rowIndex - 1, state.modal.locale); }
+      else if (e.altKey && e.key === 'ArrowDown' && state.modal.rowIndex < state.rows.length - 1) { e.preventDefault(); openCellModal(state.modal.rowIndex + 1, state.modal.locale); }
+    });
+  }
+
+  window.Translations = {
+    open() {
+      parseHashView();
+      wire();
+      fetchList(false);
+    },
+    leave() {
+      clearTimeout(state.pollTimer);
+    },
+  };
+})();

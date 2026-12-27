@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="/css/fonts.css">
   <link rel="stylesheet" href="/css/mobile.css">
   <link rel="stylesheet" href="/css/ui-guard.css">
+  <link rel="stylesheet" href="/css/i18n.css">
   <script>
     // Размер текста и контраст — до отрисовки, чтобы экран не «прыгал».
     (function () {
@@ -58,6 +59,7 @@
   <main class="m-main" id="m-main">
     <!-- Вход -->
     <div class="m-screen" id="screen-login" hidden>
+      <div id="m-login-lang" class="sf-login-lang" data-no-translate></div>
       <h1 class="m-title">Вход</h1>
       <p class="m-login-note" id="m-login-note" hidden>Войдите — и присланные файлы отправятся.</p>
       <form id="m-login-form" class="m-form" novalidate>
@@ -108,6 +110,7 @@
           <span class="m-switch" id="m-push-state" aria-hidden="true"></span>
         </button>
         <button type="button" class="m-more__item" data-action="view">Размер текста</button>
+        <div id="m-more-lang" class="sf-mobile-lang" data-no-translate></div>
         <button type="button" class="m-more__item" data-action="tips">Как снимать</button>
         <a class="m-more__item" href="/app.html">Полный кабинет</a>
         <button type="button" class="m-more__item" data-action="install" id="m-install" hidden>Установить на телефон</button>
@@ -227,6 +230,7 @@
   <script src="/js/share-inbox.js"></script>
   <script src="/js/phone-qr-decoder.js"></script>
   <script src="/js/ui-guard.js"></script>
+  <script src="/js/i18n.js"></script>
   <script src="/js/mobile.js"></script>
   <script src="/js/upload.js"></script>
   <script src="/js/recognition-queue.js"></script>

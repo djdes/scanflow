@@ -3,9 +3,18 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
-import { LEGAL_PAGES } from '../legal/documents';
-import { readOrBuildPromoBundle } from '../seo/promoCache';
+import { LEGAL_PAGES, type LegalPage } from '../legal/documents';
+import {
+  readOrBuildPromoBundle,
+  renderLocalizedPublicMarkdown,
+  renderLocalizedPublicPage,
+  type LocalizedPageSpec,
+} from '../seo/promoCache';
 import { prefersMarkdown } from '../seo/promoMarkdown';
+import { isTargetLocale, LANGUAGES, type Locale } from '../i18n/locales';
+import { SITE_LOCALE_COOKIE } from '../i18n/siteLocale';
+import i18nRouter from './routes/i18n';
+import translationsRouter from './routes/translations';
 import { config } from '../config';
 import { logger } from '../utils/logger';
 import { apiKeyAuth, requireAdmin } from './middleware/auth';
@@ -67,6 +76,16 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
   app.use((req, res, next) => {
     if (req.method === 'GET' && req.path === '/blog/') {
       return res.redirect(301, '/blog');
+    }
+    if (req.method === 'GET') {
+      const mLocaleRoot = /^\/([a-z]{2})\/$/.exec(req.path);
+      if (mLocaleRoot && isTargetLocale(mLocaleRoot[1])) {
+        return res.redirect(308, `/${mLocaleRoot[1]}`);
+      }
+      const mLocaleBlog = /^\/([a-z]{2})\/blog\/$/.exec(req.path);
+      if (mLocaleBlog && isTargetLocale(mLocaleBlog[1])) {
+        return res.redirect(301, `/${mLocaleBlog[1]}/blog`);
+      }
     }
     // Шаблоны правовых документов не отдаём как есть: в них нет реквизитов
     // оператора, их подставляет маршрут /privacy, /consent, /terms ниже.
@@ -250,6 +269,9 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
     });
   });
 
+  // Публичный API словаря и курсов валют (до apiKeyAuth, 0 SQL).
+  app.use('/api/i18n', i18nRouter);
+
   // Auth (no apiKeyAuth — this is how you GET the API key).
   // Tight per-IP rate limit blunts password-guessing attacks.
   const loginLimiter = rateLimit({
@@ -334,6 +356,8 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
   app.use('/api/inbound', apiKeyAuth, inboundConfigRouter);
   // User management (list + role changes) — admin only.
   app.use('/api/users', apiKeyAuth, requireAdmin, usersRouter);
+  // Редактор переводов и управление языками (внутри: админ или can_edit_translations).
+  app.use('/api/translations', apiKeyAuth, translationsRouter);
 
   // Мобильное приложение /m/ (PWA и APK), старая /camera ведёт туда же,
   // подтверждение ключа APK (/.well-known/assetlinks.json) и сам APK.
@@ -460,23 +484,47 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
     res.type('text/plain; charset=utf-8').send(bundle.llmsFullTxt);
   });
 
-  app.get('/index.md', (_req, res) => {
-    const bundle = readOrBuildPromoBundle(publicDir);
-    sendPromoMarkdown(res, bundle.landingMarkdown, 'https://scanflow.ru/', true);
+  const sendLocalizedPage = (
+    req: express.Request,
+    res: express.Response,
+    spec: LocalizedPageSpec,
+    locale: Locale,
+    explicitMd = false,
+  ): boolean => {
+    if (explicitMd || prefersMarkdown(req.headers.accept)) {
+      const md = renderLocalizedPublicMarkdown(spec, locale, publicDir);
+      if (!md) return false;
+      sendPromoMarkdown(res, md.markdown, md.canonicalUrl, explicitMd);
+      return true;
+    }
+    const page = renderLocalizedPublicPage(spec, locale, publicDir);
+    if (!page) return false;
+    res.setHeader('Vary', 'Accept');
+    if (!LANGUAGES[locale].indexed) {
+      res.setHeader('X-Robots-Tag', 'noindex, follow');
+    }
+    const secure = req.secure || req.get('x-forwarded-proto') === 'https';
+    res.cookie(SITE_LOCALE_COOKIE, locale, {
+      maxAge: 365 * 24 * 60 * 60 * 1000,
+      sameSite: 'lax',
+      path: '/',
+      secure,
+      httpOnly: false,
+    });
+    res.type('html').send(page.html);
+    return true;
+  };
+
+  app.get('/index.md', (req, res) => {
+    sendLocalizedPage(req, res, { kind: 'landing' }, 'ru', true);
   });
 
-  app.get('/blog.md', (_req, res) => {
-    const bundle = readOrBuildPromoBundle(publicDir);
-    sendPromoMarkdown(res, bundle.blogIndexMarkdown, 'https://scanflow.ru/blog', true);
+  app.get('/blog.md', (req, res) => {
+    sendLocalizedPage(req, res, { kind: 'blogIndex' }, 'ru', true);
   });
 
   app.get('/blog', (req, res) => {
-    const bundle = readOrBuildPromoBundle(publicDir);
-    if (prefersMarkdown(req.headers.accept)) {
-      return sendPromoMarkdown(res, bundle.blogIndexMarkdown, 'https://scanflow.ru/blog', false);
-    }
-    res.setHeader('Vary', 'Accept');
-    res.type('html').send(bundle.blogIndexHtml);
+    sendLocalizedPage(req, res, { kind: 'blogIndex' }, 'ru', false);
   });
 
   app.get('/blog/:slug', (req, res) => {
@@ -484,41 +532,74 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
     const isExplicitMd = rawParam.endsWith('.md') && rawParam.length > 3;
     const slug = isExplicitMd ? rawParam.slice(0, -3) : rawParam;
     if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return res.status(404).send('Not Found');
-
-    const bundle = readOrBuildPromoBundle(publicDir);
-    const entry = bundle.articlesBySlug[slug];
-    if (!entry) return res.status(404).send('Not Found');
-
-    if (isExplicitMd || prefersMarkdown(req.headers.accept)) {
-      return sendPromoMarkdown(res, entry.markdown, `https://scanflow.ru/blog/${slug}`, isExplicitMd);
+    if (!sendLocalizedPage(req, res, { kind: 'article', slug }, 'ru', isExplicitMd)) {
+      return res.status(404).send('Not Found');
     }
-    res.setHeader('Vary', 'Accept');
-    res.type('html').send(entry.html);
   });
 
   for (const slug of LEGAL_PAGES) {
-    app.get(`/${slug}.md`, (_req, res) => {
-      const bundle = readOrBuildPromoBundle(publicDir);
-      sendPromoMarkdown(res, bundle.legalBySlug[slug].markdown, `https://scanflow.ru/${slug}`, true);
+    app.get(`/${slug}.md`, (req, res) => {
+      sendLocalizedPage(req, res, { kind: 'legal', slug }, 'ru', true);
     });
 
     app.get(`/${slug}`, (req, res) => {
-      const bundle = readOrBuildPromoBundle(publicDir);
-      if (prefersMarkdown(req.headers.accept)) {
-        return sendPromoMarkdown(res, bundle.legalBySlug[slug].markdown, `https://scanflow.ru/${slug}`, false);
-      }
-      res.setHeader('Vary', 'Accept');
-      res.type('html').send(bundle.legalBySlug[slug].html);
+      sendLocalizedPage(req, res, { kind: 'legal', slug }, 'ru', false);
     });
   }
 
   app.get('/', (req, res) => {
-    const bundle = readOrBuildPromoBundle(publicDir);
-    if (prefersMarkdown(req.headers.accept)) {
-      return sendPromoMarkdown(res, bundle.landingMarkdown, 'https://scanflow.ru/', false);
+    sendLocalizedPage(req, res, { kind: 'landing' }, 'ru', false);
+  });
+
+  // Локализованные префиксы `/<locale>/…` (один набор маршрутов на все 17 языков БД).
+  app.get('/:locale/index.md', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    sendLocalizedPage(req, res, { kind: 'landing' }, loc, true);
+  });
+
+  app.get('/:locale/blog.md', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    sendLocalizedPage(req, res, { kind: 'blogIndex' }, loc, true);
+  });
+
+  app.get('/:locale/blog', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    sendLocalizedPage(req, res, { kind: 'blogIndex' }, loc, false);
+  });
+
+  app.get('/:locale/blog/:slug', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    const rawParam = req.params.slug;
+    const isExplicitMd = rawParam.endsWith('.md') && rawParam.length > 3;
+    const slug = isExplicitMd ? rawParam.slice(0, -3) : rawParam;
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return res.status(404).send('Not Found');
+    if (!sendLocalizedPage(req, res, { kind: 'article', slug }, loc, isExplicitMd)) {
+      return res.status(404).send('Not Found');
     }
-    res.setHeader('Vary', 'Accept');
-    res.type('html').send(bundle.landingHtml);
+  });
+
+  for (const slug of LEGAL_PAGES as readonly LegalPage[]) {
+    app.get(`/:locale/${slug}.md`, (req, res, next) => {
+      const loc = req.params.locale;
+      if (!isTargetLocale(loc)) return next();
+      sendLocalizedPage(req, res, { kind: 'legal', slug }, loc, true);
+    });
+
+    app.get(`/:locale/${slug}`, (req, res, next) => {
+      const loc = req.params.locale;
+      if (!isTargetLocale(loc)) return next();
+      sendLocalizedPage(req, res, { kind: 'legal', slug }, loc, false);
+    });
+  }
+
+  app.get('/:locale', (req, res, next) => {
+    const loc = req.params.locale;
+    if (!isTargetLocale(loc)) return next();
+    sendLocalizedPage(req, res, { kind: 'landing' }, loc, false);
   });
 
   // Всё, что не нашлось выше, — честный 404. Кабинет и лендинг маршрутизируются

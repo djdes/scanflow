@@ -85,6 +85,14 @@ const App = {
   // Текст ошибки, когда сервер не прислал своего: «HTTP 502» или «Failed to fetch»
   // человеку ничего не говорят (2026-11-23).
   httpErrorText(status) {
+    if (window.SfI18n) {
+      if (status === 413) return window.SfI18n.t('errors.tooLarge', null, 'Файл слишком большой');
+      if (status === 429) return window.SfI18n.t('errors.rateLimited', null, 'Слишком много запросов подряд. Подождите немного и повторите');
+      if (status >= 500) return window.SfI18n.t('errors.serverUnavailable', null, 'Сервер не ответил. Повторите через минуту');
+      if (status === 404) return window.SfI18n.t('errors.notFound', null, 'Не найдено — возможно, это уже удалили');
+      if (status === 403) return window.SfI18n.t('errors.forbidden', null, 'Нет доступа');
+      return window.SfI18n.t('errors.httpGeneric', { status }, `Не получилось (код ${status}). Повторите`);
+    }
     if (status === 413) return 'Файл слишком большой';
     if (status === 429) return 'Слишком много запросов подряд. Подождите немного и повторите';
     if (status >= 500) return 'Сервер не ответил. Повторите через минуту';
@@ -94,7 +102,10 @@ const App = {
   },
 
   networkError() {
-    const err = new Error('Нет связи с сервером. Проверьте интернет и повторите');
+    const msg = window.SfI18n
+      ? window.SfI18n.t('errors.network', null, 'Нет связи с сервером. Проверьте интернет и повторите')
+      : 'Нет связи с сервером. Проверьте интернет и повторите';
+    const err = new Error(msg);
     err.network = true;
     return err;
   },
@@ -149,7 +160,9 @@ const App = {
 
   // Keep the current page visible in the left navigation (and its tabs, if it is grouped).
   activateNavTab(tab) {
-    const group = this.SECTION_GROUPS.find(g => g.tabs.some(([key]) => key === tab));
+    const group = tab === 'translations'
+      ? this.SECTION_GROUPS.find(g => g.nav === 'settings')
+      : this.SECTION_GROUPS.find(g => g.tabs.some(([key]) => key === tab));
     // «Загрузить» в меню больше нет — подсвечиваем «Накладные», откуда туда ведёт кнопка.
     // Карточка накладной и загрузка живут под «Накладными», но без вкладок списка.
     const navKey = group ? group.nav : (['upload', 'invoice-detail'].includes(tab) ? 'invoices' : tab);
@@ -161,12 +174,18 @@ const App = {
     this.renderSectionTabs(group, tab);
   },
 
+  canEditTranslations: false,
+  canManageLanguages: false,
+
   renderSectionTabs(group, active) {
     const host = document.getElementById('section-tabs');
     if (!host) return;
     if (!group) { host.hidden = true; host.innerHTML = ''; return; }
+    const tabs = group.nav === 'settings' && (this.canEditTranslations || this.canManageLanguages)
+      ? [...group.tabs, ['translations', '#/translations', window.SfI18n ? window.SfI18n.t('nav.translations', null, 'Языки и переводы') : 'Языки и переводы']]
+      : group.tabs;
     host.setAttribute('aria-label', group.label);
-    host.innerHTML = group.tabs.map(([key, href, label]) =>
+    host.innerHTML = tabs.map(([key, href, label]) =>
       `<a href="${href}" class="section-tab${key === active ? ' active' : ''}"${key === active ? ' aria-current="page"' : ''}>${this.esc(label)}</a>`).join('');
     host.hidden = false;
     this.revealActiveTab(host, '.section-tab.active');
@@ -203,6 +222,7 @@ const App = {
     const hash = (window.location.hash || '#/invoices').split('?')[0];
     if (typeof UnitCost !== 'undefined') UnitCost.stopFeed();
     if (typeof InvoiceReview !== 'undefined' && !/^#\/invoices\/\d+$/.test(hash)) InvoiceReview.leave();
+    if (typeof Translations !== 'undefined' && hash !== '#/translations') Translations.leave();
     if (typeof InvoiceCard !== 'undefined') InvoiceCard.closeMenu();
     // Close the mobile nav drawer on every navigation.
     this.setNavigationOpen(false);
@@ -216,7 +236,7 @@ const App = {
     // строки формы растягиваются на весь экран и хуже читаются.
     // Ширину даёт CSS-класс, а не расчёт от 100vw: 100vw включает полосу
     // прокрутки, и блок вылезал бы за экран, добавляя горизонтальный скролл.
-    const wideRoute = !hash || hash === '#/' || hash.startsWith('#/invoices') || hash === '#/queue' || hash.startsWith('#/analytics');
+    const wideRoute = !hash || hash === '#/' || hash.startsWith('#/invoices') || hash === '#/queue' || hash.startsWith('#/analytics') || hash === '#/translations';
     document.getElementById('app-main')?.classList.toggle('main--wide', wideRoute);
     // Remove active tab
     document.querySelectorAll('nav a').forEach((a) => {
@@ -317,6 +337,10 @@ const App = {
       document.getElementById('view-settings').style.display = 'block';
       this.activateNavTab('settings');
       Settings.load();
+    } else if (hash === '#/translations') {
+      document.getElementById('view-translations').style.display = 'block';
+      this.activateNavTab('translations');
+      if (window.Translations) Translations.open();
     } else if (hash === '#/billing' || hash.startsWith('#/billing?')) {
       document.getElementById('view-billing').style.display = 'block';
       this.activateNavTab('billing');
@@ -534,6 +558,25 @@ const App = {
       if (typeof Upload !== 'undefined') Upload.init();
       if (typeof RecognitionQueue !== 'undefined') RecognitionQueue.refresh();
       window.UiGuard?.armTrap(this.apiKey);
+      if (window.SfI18n) {
+        window.SfI18n.init('cabinet').then(() => {
+          window.SfI18n.mountPersonalSelect('sidebar-lang-slot');
+        });
+      }
+      this.apiJson('/profile').then((res) => {
+        const d = (res && res.data) || {};
+        this.canEditTranslations = Boolean(d.can_edit_translations);
+        this.canManageLanguages = Boolean(d.can_manage_languages);
+        if (window.SfI18n && d.locale) {
+          window.SfI18n.syncFromUser(d.locale).then(() => {
+            window.SfI18n.mountPersonalSelect('sidebar-lang-slot');
+          });
+        }
+        const curHash = (window.location.hash || '').split('?')[0];
+        if (curHash === '#/settings' || curHash === '#/translations' || curHash === '#/sber' || curHash === '#/integrations-log' || curHash.startsWith('#/operations/')) {
+          this.activateNavTab(curHash === '#/translations' ? 'translations' : curHash.replace('#/', '').replace('operations/', 'ops-'));
+        }
+      }).catch(() => {});
       this.route();
       // Onboarding gate: для новых аккаунтов без накладных и без подключённого
       // Сбера перевести на #/onboarding. У существующих пользователей с
@@ -554,16 +597,18 @@ const App = {
 
   formatDate(dateStr) {
     if (!dateStr) return '—';
+    if (window.SfI18n) return window.SfI18n.formatDate(dateStr);
     try {
       const d = new Date(dateStr);
       return d.toLocaleDateString('ru-RU');
     } catch { return dateStr; }
   },
 
-  // Date + time, ru-RU (DD.MM.YYYY, HH:MM). MariaDB returns "YYYY-MM-DD HH:MM:SS"
+  // Date + time, localised (DD.MM.YYYY, HH:MM for ru-RU). MariaDB returns "YYYY-MM-DD HH:MM:SS"
   // (dateStrings:true) — normalise the space to 'T' so Safari/iOS parses it too.
   formatDateTime(dateStr) {
     if (!dateStr) return '—';
+    if (window.SfI18n) return window.SfI18n.formatDateTime(dateStr);
     try {
       const d = new Date(String(dateStr).replace(' ', 'T'));
       if (isNaN(d.getTime())) return dateStr;
@@ -589,6 +634,7 @@ const App = {
 
   formatMoney(val) {
     if (val == null) return '—';
+    if (window.SfI18n) return window.SfI18n.formatMoney(val);
     return Number(val).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   },
 
@@ -596,6 +642,7 @@ const App = {
   // like "6.300000000000001" while preserving "0.125" or "1.5".
   formatQty(val) {
     if (val == null) return '—';
+    if (window.SfI18n) return window.SfI18n.formatQty(val);
     const n = Number(val);
     if (!isFinite(n)) return '—';
     return n.toLocaleString('ru-RU', { maximumFractionDigits: 3 });
@@ -611,7 +658,8 @@ const App = {
       'error': 'Ошибка',
       'waiting_ai': 'Ждёт GPT'
     };
-    return map[status] || status;
+    const fallback = map[status] || status;
+    return window.SfI18n && map[status] ? window.SfI18n.t(`status.${status}`, null, fallback) : fallback;
   },
 
   statusBadge(status) {

@@ -2846,6 +2846,61 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    // Мультиязычность (по аналогии с WeSetup): переводы всех языков хранятся в БД
+    // без JSON-файлов и папок маршрутов; настройки видимости, ночного и фонового
+    // автоперевода — в platform_settings; история правок — в translation_audit_log;
+    // личный язык и право переводчика — на users.
+    version: 101,
+    name: 'i18n: translation_overrides, platform_settings, translation_audit_log, users.locale/can_edit_translations',
+    detect: async (exec) =>
+      (await hasTable(exec, 'translation_overrides'))
+      && (await hasTable(exec, 'platform_settings'))
+      && (await hasTable(exec, 'translation_audit_log'))
+      && (await hasColumn(exec, 'users', 'locale'))
+      && (await hasColumn(exec, 'users', 'can_edit_translations')),
+    run: async (exec) => {
+      await exec.query(`
+        CREATE TABLE IF NOT EXISTS translation_overrides (
+          id             INT AUTO_INCREMENT PRIMARY KEY,
+          locale         VARCHAR(16) NOT NULL,
+          msg_key        VARCHAR(191) NOT NULL,
+          value          MEDIUMTEXT NOT NULL,
+          source_ru      MEDIUMTEXT NULL,
+          updated_by_id  INT NULL,
+          created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_translation_overrides_locale_key (locale, msg_key),
+          KEY idx_translation_overrides_locale_updated (locale, updated_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await exec.query(`
+        CREATE TABLE IF NOT EXISTS platform_settings (
+          setting_key  VARCHAR(128) NOT NULL PRIMARY KEY,
+          value        MEDIUMTEXT NOT NULL,
+          updated_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await exec.query(`
+        CREATE TABLE IF NOT EXISTS translation_audit_log (
+          id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+          user_id     INT NULL,
+          user_name   VARCHAR(128) NULL,
+          action      VARCHAR(48) NOT NULL,
+          entity_id   VARCHAR(255) NOT NULL,
+          details     MEDIUMTEXT NULL,
+          created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          KEY idx_translation_audit_entity (entity_id, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      if (!(await hasColumn(exec, 'users', 'locale'))) {
+        await exec.query(`ALTER TABLE users ADD COLUMN locale VARCHAR(16) NULL`);
+      }
+      if (!(await hasColumn(exec, 'users', 'can_edit_translations'))) {
+        await exec.query(`ALTER TABLE users ADD COLUMN can_edit_translations TINYINT(1) NOT NULL DEFAULT 0`);
+      }
+    },
+  },
 ];
 
 export async function runMigrations(pool: Pool): Promise<void> {

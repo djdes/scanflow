@@ -1,0 +1,210 @@
+/* Переключатель языка и валюты — общий для сайта, кабинета и /m/. */
+
+.sf-lang {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  font-family: inherit;
+}
+
+.sf-lang__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border, rgba(120, 119, 116, 0.28));
+  border-radius: 8px;
+  background: var(--card, rgba(255, 255, 255, 0.72));
+  color: var(--text, currentColor);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.sf-lang__btn:hover,
+.sf-lang__btn:focus-visible {
+  border-color: var(--border-hover, rgba(120, 119, 116, 0.52));
+  outline: none;
+}
+
+.sf-lang__btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-soft, rgba(35, 131, 226, 0.25));
+}
+
+.sf-lang__icon {
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.sf-lang__chev {
+  opacity: 0.6;
+  flex-shrink: 0;
+}
+
+.sf-lang__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 900;
+  min-width: 196px;
+  max-height: min(62vh, 360px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border, rgba(120, 119, 116, 0.28));
+  border-radius: 10px;
+  background: var(--card, #ffffff);
+  color: var(--text, #1f1f1d);
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(15, 15, 15, 0.16));
+}
+
+.sf-lang--footer .sf-lang__menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.sf-lang__menu[hidden] {
+  display: none;
+}
+
+.sf-lang__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.875rem;
+  line-height: 1.25;
+}
+
+.sf-lang__item:hover,
+.sf-lang__item:focus-visible {
+  background: var(--bg, rgba(120, 119, 116, 0.1));
+  outline: none;
+}
+
+.sf-lang__item.is-active {
+  background: var(--primary-soft, rgba(35, 131, 226, 0.12));
+  color: var(--primary, #2383e2);
+  font-weight: 500;
+}
+
+.sf-lang__code {
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  opacity: 0.65;
+  font-weight: 500;
+}
+
+/* Тёмная тема на публичных страницах */
+[data-theme="dark"] .sf-lang__btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f3f2ef;
+}
+
+[data-theme="dark"] .sf-lang__menu {
+  background: #1d1d1f;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f3f2ef;
+}
+
+[data-theme="dark"] .sf-lang__item:hover,
+[data-theme="dark"] .sf-lang__item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Компактный переключатель в футере сайдбара кабинета, в профиле и в /m/ */
+.sf-lang-select-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.sf-lang-select-label {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #787774);
+  white-space: nowrap;
+}
+
+.sf-lang-select {
+  min-width: 0;
+  max-width: 170px;
+  padding: 5px 8px;
+  border: 1px solid var(--border, #e9e9e7);
+  border-radius: var(--radius, 5px);
+  background: var(--card, #ffffff);
+  color: var(--text, #37352f);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.sf-lang-select:focus-visible {
+  outline: 2px solid var(--primary, #2383e2);
+  outline-offset: 2px;
+}
+
+/* Селектор валюты и примечание ЦБ РФ */
+.sf-currency-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 12px 0 16px;
+  font-size: 0.8125rem;
+  color: var(--text-secondary, #787774);
+}
+
+.sf-currency-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sf-currency-select {
+  padding: 5px 9px;
+  border: 1px solid var(--border, #e9e9e7);
+  border-radius: var(--radius, 5px);
+  background: var(--card, #ffffff);
+  color: var(--text, #37352f);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+
+.sf-price-approx {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--text-secondary, #787774);
+}
+
+.sf-mobile-lang {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.sf-mobile-lang .sf-lang-select {
+  max-width: 190px;
+  font-size: 0.9375rem;
+  padding: 8px 10px;
+}
+
+.sf-login-lang {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}

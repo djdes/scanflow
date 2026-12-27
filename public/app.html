@@ -31,6 +31,8 @@
   <link rel="stylesheet" href="/css/unit-cost.css">
   <link rel="stylesheet" href="/css/recognition-queue.css">
   <link rel="stylesheet" href="/css/ui-guard.css">
+  <link rel="stylesheet" href="/css/i18n.css">
+  <link rel="stylesheet" href="/css/translations.css">
 </head>
 <body>
 
@@ -91,6 +93,7 @@
       </div>
     </nav>
     <div class="sidebar-footer">
+      <div id="sidebar-lang-slot" data-no-translate></div>
       <div class="text-size" role="radiogroup" aria-label="Размер текста">
         <span class="text-size__label" aria-hidden="true">Текст</span>
         <span class="text-size__options">
@@ -1061,6 +1064,15 @@
               </div>
             </form>
           </div>
+          <div class="card profile-card" id="profile-lang-card">
+            <div class="card-header">
+              <div>
+                <h2>Язык интерфейса</h2>
+                <p class="card-subtitle">Применяется в кабинете и мобильном приложении этого аккаунта.</p>
+              </div>
+            </div>
+            <div id="profile-lang-slot" data-no-translate></div>
+          </div>
           <!-- Помощник по товарам — необязательное подключение (2026-11-17): внизу, а не первым блоком. -->
           <div id="profile-product-assistant" class="card profile-card"></div>
         </div>
@@ -1180,6 +1192,11 @@
       <div id="sber-actions" style="margin-top:16px"></div>
     </section>
 
+    <!-- Languages & Translations Section (#/translations) -->
+    <section id="view-translations">
+      <div id="translations-root"></div>
+    </section>
+
   </main>
 
 
@@ -1202,6 +1219,7 @@
 <script src="/js/vendor/fuse.min.js"></script>
 <script src="/js/onecCatalog.js"></script>
 <script src="/js/ui-guard.js"></script>
+<script src="/js/i18n.js"></script>
 <script src="/js/app.js"></script>
 <script src="/js/invoice-photo-viewer.js"></script>
 <script src="/js/invoices.js"></script>
@@ -1236,5 +1254,6 @@
 <script src="/js/trash.js"></script>
 <script src="/js/claim.js"></script>
 <script src="/js/shortcuts.js"></script>
+<script src="/js/translations.js"></script>
 </body>
 </html>

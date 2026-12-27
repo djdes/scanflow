@@ -11,6 +11,7 @@
   // можно оставлять. Если файл не загрузится, <head> через 3 с снимет класс js
   // и всё содержимое станет видно без анимаций.
   window.__sfLanding = true;
+  const i18nT = (key, params, fallback) => (window.SfI18n ? window.SfI18n.t(key, params, fallback) : fallback);
 
   // ========== Спасение старых ссылок из бота ==========
   // Уведомления долго рассылали ссылки вида scanflow.ru/#/invoices/704 — то
@@ -184,20 +185,20 @@
     function finalFrame() {
       stage.classList.remove('is-reset');
       stage.classList.add('is-scan', 'is-doc', 'is-rows', 'is-total', 'is-sent', 'is-done');
-      setStatus('Готово');
+      setStatus(i18nT('landingJs.stageDone', null, 'Готово'));
     }
 
     function cycle() {
       clearTimers();
       stage.classList.remove(...PHASES);
-      setStatus('Читаем фото');
+      setStatus(i18nT('landingJs.stageReading', null, 'Читаем фото'));
       void stage.offsetWidth; // перезапуск анимации луча
       at(150, () => stage.classList.add('is-scan'));
-      at(2000, () => { stage.classList.add('is-doc'); setStatus('Сверяем суммы'); });
+      at(2000, () => { stage.classList.add('is-doc'); setStatus(i18nT('landingJs.stageChecking', null, 'Сверяем суммы')); });
       at(2300, () => stage.classList.add('is-rows'));
       at(3300, () => stage.classList.add('is-total'));
-      at(3900, () => { stage.classList.add('is-sent'); setStatus('Отправляем'); });
-      at(5000, () => { stage.classList.add('is-done'); setStatus('Готово'); });
+      at(3900, () => { stage.classList.add('is-sent'); setStatus(i18nT('landingJs.stageSending', null, 'Отправляем')); });
+      at(5000, () => { stage.classList.add('is-done'); setStatus(i18nT('landingJs.stageDone', null, 'Готово')); });
       at(10500, () => stage.classList.add('is-reset'));
       at(11200, cycle);
     }
@@ -941,7 +942,11 @@
 
       function setState(state) {
         panel.dataset.state = state;
-        const word = { ready: 'до распознавания', running: 'читаем…', done: 'распознано' }[state];
+        const word = {
+          ready: i18nT('landingJs.sandboxReady', null, 'до распознавания'),
+          running: i18nT('landingJs.sandboxRunning', null, 'читаем…'),
+          done: i18nT('landingJs.sandboxDone', null, 'распознано'),
+        }[state];
         type.textContent = `${type.dataset.type} · ${word}`;
       }
 
@@ -957,7 +962,7 @@
         items.concat(checks).forEach((el) => el.classList.add('is-in'));
         setState('done');
         next.hidden = false;
-        label.textContent = 'Ещё раз';
+        label.textContent = i18nT('landingJs.sandboxReplay', null, 'Ещё раз');
         run.disabled = false;
       }
 
@@ -1332,12 +1337,12 @@
       banner.className = 'cookie';
       banner.setAttribute('role', 'region');
       banner.setAttribute('aria-label', 'Cookie');
-      banner.innerHTML = '<p class="cookie__title">Cookie для аналитики</p>'
-        + '<p>Яндекс&nbsp;Метрика помогает понять, какие разделы сайта полезны. Без вашего согласия счётчик не&nbsp;загружается. '
-        + '<a href="/privacy#cookies">Подробнее</a></p>'
+      banner.innerHTML = `<p class="cookie__title">${i18nT('landingJs.cookieTitle', null, 'Cookie для аналитики')}</p>`
+        + `<p>${i18nT('landingJs.cookieText', null, 'Яндекс Метрика помогает понять, какие разделы сайта полезны. Без вашего согласия счётчик не загружается.')} `
+        + `<a href="${window.SfI18n && window.SfI18n.locale !== 'ru' ? `/${window.SfI18n.locale}` : ''}/privacy#cookies">${i18nT('landingJs.cookieMore', null, 'Подробнее')}</a></p>`
         + '<div class="cookie__actions">'
-        + '<button type="button" class="btn btn--secondary" data-cookie="necessary">Только необходимые</button>'
-        + '<button type="button" class="btn btn--primary" data-cookie="all">Принять</button>'
+        + `<button type="button" class="btn btn--secondary" data-cookie="necessary">${i18nT('landingJs.cookieNecessary', null, 'Только необходимые')}</button>`
+        + `<button type="button" class="btn btn--primary" data-cookie="all">${i18nT('landingJs.cookieAccept', null, 'Принять')}</button>`
         + '</div>';
       banner.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-cookie]');
@@ -1394,7 +1399,7 @@
       demo.classList.remove('is-matched', 'is-running');
       rows.forEach((r) => { r.dataset.matched = r.getAttribute('data-original-matched'); });
       counterEl.textContent = String(initiallyMatched);
-      if (label) label.textContent = 'Подобрать из 1С';
+      if (label) label.textContent = i18nT('landingJs.mappingPick', null, 'Подобрать из 1С');
     }
 
     function runDemo() {
@@ -1406,7 +1411,7 @@
       }
       demo.classList.add('is-running');
       cta.setAttribute('aria-busy', 'true');
-      if (label) label.textContent = 'Подбираем…';
+      if (label) label.textContent = i18nT('landingJs.mappingPicking', null, 'Подбираем…');
 
       // Стадия 1: «ИИ смотрит в справочник» — скелетоны вместо результата.
       setTimeout(() => {
@@ -1430,7 +1435,7 @@
         });
 
         setTimeout(() => {
-          if (label) label.textContent = 'Подобрано, повторить';
+          if (label) label.textContent = i18nT('landingJs.mappingDone', null, 'Подобрано, повторить');
           animating = false;
         }, (total - initiallyMatched) * stagger + 400);
       }, reduceMotion.matches ? 200 : 900);

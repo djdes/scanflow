@@ -16,8 +16,29 @@ import { config } from '../../config';
 import { consentRepo } from '../../database/repositories/consentRepo';
 import { PD_CONSENT_VERSION } from '../../legal/documents';
 import { isReservedEmail, isReservedUsername } from '../../auth/reservedIdentity';
+import { DEFAULT_LOCALE, isLocale, type Locale } from '../../i18n/locales';
+import { parseCookie, PENDING_LOCALE_COOKIE, SITE_LOCALE_COOKIE } from '../../i18n/siteLocale';
 
 const router = Router();
+
+function readPendingLocale(req: Request): Locale | null {
+  const fromBody = (req.body as { locale?: unknown } | undefined)?.locale;
+  if (isLocale(fromBody)) return fromBody;
+  const fromCookie = parseCookie(req.headers.cookie, PENDING_LOCALE_COOKIE);
+  return isLocale(fromCookie) ? fromCookie : null;
+}
+
+function writeLocaleCookie(req: Request, res: Response, locale: Locale): void {
+  const secure = req.secure || req.get('x-forwarded-proto') === 'https';
+  res.cookie(SITE_LOCALE_COOKIE, locale, {
+    maxAge: 365 * 24 * 60 * 60 * 1000,
+    sameSite: 'lax',
+    path: '/',
+    secure,
+    httpOnly: false,
+  });
+  res.clearCookie(PENDING_LOCALE_COOKIE, { path: '/' });
+}
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,30}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -67,13 +88,15 @@ function publicOrigin(req: Request): string {
   return `${req.protocol}://${req.get('host') || 'localhost'}`;
 }
 
-function loginSession(user: User) {
+function loginSession(user: User, localeOverride?: Locale) {
+  const locale = localeOverride ?? (user.locale && isLocale(user.locale) ? user.locale : DEFAULT_LOCALE);
   return {
     apiKey: user.api_key,
     username: user.username,
     email: user.email,
     role: user.role === 'admin' || user.is_superadmin ? 'admin' : user.role,
     isSuperadmin: Boolean(user.is_superadmin),
+    locale,
   };
 }
 
@@ -160,13 +183,25 @@ router.post('/login', async (req: Request, res: Response) => {
     return;
   }
 
+  const pendingLocale = readPendingLocale(req);
+  let effectiveLocale: Locale = user.locale && isLocale(user.locale) ? user.locale : DEFAULT_LOCALE;
+  if (pendingLocale) {
+    effectiveLocale = pendingLocale;
+    try {
+      await userRepo.setLocale(user.id, pendingLocale);
+    } catch (e) {
+      logger.warn('Failed to persist pending locale on login', { userId: user.id, error: (e as Error).message });
+    }
+  }
+  writeLocaleCookie(req, res, effectiveLocale);
+
   try {
     await userRepo.touchLastLogin(user.id);
   } catch (e) {
     logger.warn('Failed to update last_login_at', { userId: user.id, error: (e as Error).message });
   }
 
-  res.json(loginSession(user));
+  res.json(loginSession(user, effectiveLocale));
 });
 
 // POST /api/auth/register — self-service signup. Creates a `user`-role
@@ -235,9 +270,14 @@ router.post('/register', async (req: Request, res: Response) => {
     return;
   }
 
+  const pendingRegLocale = readPendingLocale(req);
+  if (pendingRegLocale) {
+    await userRepo.setLocale(id, pendingRegLocale).catch(() => {});
+    writeLocaleCookie(req, res, pendingRegLocale);
+  }
   await recordPdConsent(req, id, trimmedEmail);
   logger.info('User registered via /api/auth/register', { id, username: cleanUsername });
-  res.status(201).json({ apiKey: api_key, username: cleanUsername, role: 'user' });
+  res.status(201).json({ apiKey: api_key, username: cleanUsername, role: 'user', locale: pendingRegLocale ?? DEFAULT_LOCALE });
 });
 
 // POST /api/auth/register-email — email-only регистрация. Сервер генерирует
@@ -291,6 +331,11 @@ router.post('/register-email', async (req: Request, res: Response) => {
     logger.error('register-email: failed to create user', { error: (e as Error).message });
     res.status(500).json({ error: 'Не удалось создать аккаунт. Попробуйте ещё раз.' });
     return;
+  }
+  const pendingEmailLocale = readPendingLocale(req);
+  if (pendingEmailLocale) {
+    await userRepo.setLocale(id, pendingEmailLocale).catch(() => {});
+    writeLocaleCookie(req, res, pendingEmailLocale);
   }
   await recordPdConsent(req, id, trimmedEmail);
 

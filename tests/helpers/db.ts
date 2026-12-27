@@ -127,6 +127,9 @@ export async function resetDb(): Promise<mysql.Pool> {
     'api_requests_log',
     'integration_events',
     'pd_consents',
+    'translation_overrides',
+    'platform_settings',
+    'translation_audit_log',
   ];
   await pool.query('SET FOREIGN_KEY_CHECKS = 0');
   for (const t of tables) {

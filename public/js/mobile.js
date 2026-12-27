@@ -48,6 +48,14 @@ const App = {
   // Текст ошибки, когда сервер не прислал своего: «HTTP 502» или «Failed to fetch»
   // человеку ничего не говорят (2026-11-23).
   httpErrorText(status) {
+    if (window.SfI18n) {
+      if (status === 413) return window.SfI18n.t('errors.tooLarge', null, 'Файл слишком большой');
+      if (status === 429) return window.SfI18n.t('errors.rateLimited', null, 'Слишком много запросов подряд. Подождите немного и повторите');
+      if (status >= 500) return window.SfI18n.t('errors.serverUnavailable', null, 'Сервер не ответил. Повторите через минуту');
+      if (status === 404) return window.SfI18n.t('errors.notFound', null, 'Не найдено — возможно, это уже удалили');
+      if (status === 403) return window.SfI18n.t('errors.forbidden', null, 'Нет доступа');
+      return window.SfI18n.t('errors.httpGeneric', { status }, `Не получилось (код ${status}). Повторите`);
+    }
     if (status === 413) return 'Файл слишком большой';
     if (status === 429) return 'Слишком много запросов подряд. Подождите немного и повторите';
     if (status >= 500) return 'Сервер не ответил. Повторите через минуту';
@@ -57,7 +65,10 @@ const App = {
   },
 
   networkError() {
-    const err = new Error('Нет связи с сервером. Проверьте интернет и повторите');
+    const msg = window.SfI18n
+      ? window.SfI18n.t('errors.network', null, 'Нет связи с сервером. Проверьте интернет и повторите')
+      : 'Нет связи с сервером. Проверьте интернет и повторите';
+    const err = new Error(msg);
     err.network = true;
     return err;
   },
@@ -84,6 +95,7 @@ const App = {
   },
 
   formatDateTime(value) {
+    if (window.SfI18n) return window.SfI18n.formatDateTime(value, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const d = new Date(String(value || '').replace(' ', 'T'));
     return Number.isNaN(d.getTime()) ? String(value || '') : d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   },
@@ -153,7 +165,23 @@ const Mobile = {
     if (state && typeof state.m === 'number') this.depth = state.m;
     else history.replaceState({ m: 0 }, '');
     this.renderOnline();
-    if (App.apiKey) { this.startUploads(); this.syncPush(); window.UiGuard?.armTrap(App.apiKey); }
+    if (window.SfI18n) {
+      window.SfI18n.init('mobile').then(() => {
+        window.SfI18n.mountPersonalSelect('m-login-lang', { id: 'm-login-lang-select' });
+        window.SfI18n.mountPersonalSelect('m-more-lang', { id: 'm-more-lang-select' });
+      });
+    }
+    if (App.apiKey) {
+      this.startUploads();
+      this.syncPush();
+      window.UiGuard?.armTrap(App.apiKey);
+      if (window.SfI18n) {
+        App.apiJson('/profile').then((r) => {
+          const loc = r && r.data && r.data.locale;
+          if (loc) window.SfI18n.syncFromUser(loc);
+        }).catch(() => {});
+      }
+    }
     this.route();
   },
 
@@ -368,6 +396,9 @@ const Mobile = {
     activeButton.textContent = 'Входим…';
     try {
       const body = await getBody();
+      if (path === '/login' && window.SfI18n && window.SfI18n.locale) {
+        body.locale = window.SfI18n.locale;
+      }
       const res = await fetch(`/api/auth${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -378,6 +409,7 @@ const Mobile = {
       localStorage.setItem('apiKey', data.apiKey);
       localStorage.setItem('adminUsername', data.username || body.username);
       if (data.role) localStorage.setItem('adminRole', data.role);
+      if (window.SfI18n && data.locale) window.SfI18n.syncFromUser(data.locale);
       App.apiKey = data.apiKey;
       this.$('m-login-pass').value = '';
       this.startUploads();

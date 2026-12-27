@@ -25,6 +25,8 @@ import { checkOnecStall } from './services/companyHealth';
 import { sendWeeklyPriceDigests } from './notifications/priceDigest';
 import { trashRepo } from './database/repositories/trashRepo';
 import { syncAllCatalogsFromMcp } from './integration/onecCatalogMcp';
+import { refreshAllTranslationSnapshots } from './translations/snapshots';
+import { tickNightlyTranslation } from './translations/nightlyRunner';
 
 let ocrManager: OcrManager;
 let fileWatcher: FileWatcher;
@@ -44,6 +46,10 @@ async function main(): Promise<void> {
   // Initialize database (opens MariaDB pool + runs migrations)
   await initDb();
   logger.info('Database ready');
+
+  // Прогрев файловых снимков переводов и скрытых языков (0 SQL на публичных страницах).
+  refreshAllTranslationSnapshots()
+    .catch(err => logger.warn('startup translation snapshot refresh failed', { error: (err as Error).message }));
 
   // Seed/sync admin user from .env. Idempotent — safe on every startup.
   try {
@@ -78,6 +84,12 @@ async function main(): Promise<void> {
   cron.schedule('*/30 * * * *', () => {
     syncAllCatalogsFromMcp(mapper, 'cron')
       .catch(err => logger.error('scheduled 1C catalog MCP sync failed', { error: (err as Error).message }));
+  });
+
+  // Ночной автоперевод интерфейса и публичных страниц (23:00–07:00 МСК, если включён в #/translations).
+  cron.schedule('*/5 * * * *', () => {
+    tickNightlyTranslation()
+      .catch(err => logger.error('nightly auto-translate tick failed', { error: (err as Error).message }));
   });
 
   // Durable receipts survive deploys. Failed/stale initial recognition is retried in place,
