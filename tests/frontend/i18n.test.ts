@@ -3,15 +3,18 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
 function cabinet() {
-  const localStorage = { getItem: (key: string) => key === 'apiKey' ? 'test' : '', setItem: vi.fn() };
+  const localStorage = { getItem: (key: string) => key === 'apiKey' ? 'test' : '', setItem: vi.fn(), removeItem: vi.fn() };
   const location = { protocol: 'https:', search: '', reload: vi.fn() };
-  const document = { cookie: 'scanflow.site-locale=de', documentElement: {}, addEventListener: vi.fn() };
+  const document = {
+    cookie: 'scanflow.site-locale=de', documentElement: { classList: { add: vi.fn() } },
+    getElementById: () => null, addEventListener: vi.fn(),
+  };
   const fetch = vi.fn(async (url: string) => ({
     ok: true,
     json: async () => ({ locale: new URL(url, 'https://example.test').searchParams.get('locale') }),
   }));
   const window = { addEventListener: vi.fn() };
-  const scripts = ['i18n', 'app'].map(name => readFileSync('public/js/' + name + '.js', 'utf8'));
+  const scripts = ['i18n', 'session-view', 'app'].map(name => readFileSync('public/js/' + name + '.js', 'utf8'));
   const { App, SfI18n } = runInNewContext(scripts.join('\n') + '\nwindow;', {
     document, location, window, localStorage, sessionStorage: localStorage, fetch, URLSearchParams,
   });

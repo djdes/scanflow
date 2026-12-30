@@ -67,7 +67,7 @@ const OnboardingHint = {
     }
     // Ждём пока таргет появится — некоторые вью лениво рендерятся
     this._waitForTarget(cfg.selector, 2000).then((target) => {
-      if (!target) return;
+      if (!target || this.read() !== hint || location.hash.split('?')[0] !== cfg.route || !target.getClientRects().length) return;
       this._render(target, cfg);
     });
   },
@@ -89,7 +89,7 @@ const OnboardingHint = {
     this.dismiss(); // снять предыдущий, если был
 
     // Прокрутить таргет в видимую зону
-    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
 
     // Овлерлей со «вырезом» делаем через 4 div'а вокруг таргета — так
     // и блокируется клик за пределами таргета, и можно нормально клик

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" class="sf-starting">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -23,6 +23,7 @@
   <link rel="preload" href="/fonts/geist-v5-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/fonts.css">
   <link rel="stylesheet" href="/css/mobile.css">
+  <link rel="stylesheet" href="/css/session-view.css">
   <link rel="stylesheet" href="/css/ui-guard.css">
   <link rel="stylesheet" href="/css/i18n.css">
   <script>
@@ -36,6 +37,13 @@
   </script>
 </head>
 <body>
+  <div id="sf-entry" role="status" aria-label="Открываем ScanFlow">
+    <strong>ScanFlow</strong>
+    <div id="sf-entry-error" hidden>
+      <p></p>
+      <button class="m-btn m-btn--primary" type="button" id="sf-entry-retry">Повторить</button>
+    </div>
+  </div>
   <!-- Мобильное приложение ScanFlow (спек docs/superpowers/specs/2026-11-06-mobile-app-design.md).
        Правило: крупно, простыми словами, коротко; основное сразу, остальное — под «Ещё». -->
   <header class="m-top">
@@ -227,6 +235,7 @@
   <input type="file" id="m-files-input" accept="image/*,application/pdf,.pdf,.xml,application/xml,text/xml" multiple hidden>
 
   <script src="/js/view-position.js"></script>
+  <script src="/js/session-view.js"></script>
   <script src="/js/mobile-core.js"></script>
   <script src="/js/share-inbox.js"></script>
   <script src="/js/phone-qr-decoder.js"></script>

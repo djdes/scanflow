@@ -80,13 +80,7 @@ const Invoices = {
     } catch { /* nav is optional */ }
   },
 
-  // Открытие детали. Позицию прокрутки СПИСКА сохраняем только когда список виден
-  // (клик по строке) — при прыжках деталь→деталь стрелками ←/→ список скрыт, и
-  // перезаписывать сохранённую позицию скроллом страницы детали нельзя, иначе
-  // «Назад к накладным» вернёт не туда. Восстанавливается один раз в showList.
   openInvoice(id) {
-    const listVisible = document.getElementById('invoices-list')?.style.display !== 'none';
-    if (listVisible) this._listScrollY = window.scrollY;
     App.navigate('#/invoices/' + id);
   },
 
@@ -96,21 +90,9 @@ const Invoices = {
     this._currentInvoiceId = null;
     if (typeof InvoiceCard !== 'undefined') InvoiceCard.closeMenu();
     document.getElementById('view-invoices')?.classList.remove('is-detail');
-    const listEl = document.getElementById('invoices-list');
-    const fromDetail = listEl.style.display === 'none';
-    listEl.style.display = 'block';
-    if (fromDetail && this._listScrollY == null) {
-      listEl.classList.remove('is-entering');
-      void listEl.offsetWidth;
-      listEl.classList.add('is-entering');
-    }
+    document.getElementById('invoices-list').style.display = 'block';
     document.getElementById('invoice-detail').style.display = 'none';
     this._renderBulkBar();
-    // В DOM уже есть весь список. Не перетягиваем страницу назад после ответа сети.
-    if (this._listScrollY != null) {
-      window.scrollTo(0, this._listScrollY);
-      this._listScrollY = null;
-    }
     if (typeof UnitCost !== 'undefined') UnitCost.loadFeed();
     this._bindDropUpload();
     await this.loadTable();
@@ -126,7 +108,7 @@ const Invoices = {
   async loadStats({ refreshAi = true } = {}) {
     const request = this._statsRequest = (this._statsRequest || 0) + 1;
     try {
-      const { data } = await App.apiJson('/invoices/stats');
+      const { data } = await App.invoiceStats();
       if (request !== this._statsRequest) return;
       const restore = ViewPosition.invoices();
       this._stats = data;
@@ -143,6 +125,8 @@ const Invoices = {
       }
       restore();
     } catch (e) {
+      // При истечении входа уже открывается форма. Следующий опрос не нужен.
+      if (e.status === 401 || request !== this._statsRequest) return;
       console.error('Failed to load stats', e);
     }
     if (refreshAi) this._loadAiStatus(request);
@@ -361,7 +345,7 @@ const Invoices = {
       if (restore) restore();
       if (pageChange && tbody.getClientRects().length) tbody.scrollIntoView({ block: 'start' });
     } catch (e) {
-      if (request !== this._listRequest || url !== this._listUrl()) return;
+      if (e.status === 401 || request !== this._listRequest || url !== this._listUrl()) return;
       if (!samePage) {
         this._renderedUrl = null;
         this._rowsById = new Map();
@@ -1072,7 +1056,8 @@ const Invoices = {
     // Позднее завершение сохранения не должно открывать уже закрытую карточку.
     if (location.hash.split('?')[0] !== `#/invoices/${id}`) return;
     const request = ++this._detailRequest;
-    const stale = () => request !== this._detailRequest || id !== this._currentInvoiceId;
+    const stale = () => request !== this._detailRequest || id !== this._currentInvoiceId
+      || location.hash.split('?')[0] !== `#/invoices/${id}`;
     const switching = this._currentInvoiceId !== id;
     if (switching && typeof InvoiceReview !== 'undefined') InvoiceReview.reset(id);
     document.getElementById('invoices-list').style.display = 'none';
@@ -1084,9 +1069,9 @@ const Invoices = {
     // Другая накладная: скелетон вместо прежней карточки, пока не придут данные.
     const detailEl = document.getElementById('invoice-detail');
     if (switching) {
+      detailEl.classList.remove('has-load-error');
       detailEl.classList.add('is-loading');
-      document.getElementById('ic-layout')?.classList.remove('is-entering');
-      window.scrollTo(0, 0);
+      if (typeof InvoiceCard !== 'undefined') InvoiceCard.inv = null;
       this._photosLoaded = false;
       this._photoFiles = [];
       document.getElementById('invoice-sber-section')?.replaceChildren();
@@ -1102,13 +1087,9 @@ const Invoices = {
       if (stale()) return;
       const { data } = await App.apiJson(`/invoices/${id}`);
       if (stale()) return;
+      if (Number(data?.id) !== id) throw new Error('Накладная не найдена');
       const restore = !switching && ViewPosition.capture(document.getElementById('invoice-items-tbody'), 'data-item-id');
-      this._revealDetail(switching);
-      if (!data) {
-        App.notify('Накладная не найдена', 'error');
-        App.navigate('#/invoices');
-        return;
-      }
+      detailEl.classList.remove('is-loading');
 
       // Электронный документ из XML: в скане — сам документ, внизу «Истории» — разобранные данные.
       const isXml = App.isXmlInvoice(data);
@@ -1232,34 +1213,27 @@ const Invoices = {
       if (switching && typeof UnitCost !== 'undefined') UnitCost.focusRequestedRow();
 
     } catch (e) {
-      if (stale()) return;
+      if (e.status === 401 || stale()) return;
       // Страница могла войти в другую накладную: уведомление «фото загружено»
       // уходит до распознавания, поэтому ссылка на неё успевает разойтись по
       // чатам, а сама строка при склейке удаляется. Сервер подсказывает
       // приёмника — переключаемся на него вместо «не найдено».
-      this._revealDetail(false);
-      const mergedInto = e?.body?.merged_into;
-      if (mergedInto) {
+      const mergedInto = Number(e?.body?.merged_into);
+      if (Number.isSafeInteger(mergedInto) && mergedInto > 0 && mergedInto !== id) {
         App.notify(`Эта страница вошла в накладную #${mergedInto} — открываем её`, 'info');
-        App.navigate(`#/invoices/${mergedInto}`);
+        location.replace(`#/invoices/${mergedInto}`);
         return;
       }
-      console.error('Failed to load invoice detail', e);
-      App.notify('Ошибка загрузки накладной', 'error');
+      if (switching || detailEl.classList.contains('is-loading')) {
+        // Не раскрываем прежнюю карточку (включая действия оплаты) под новым адресом.
+        this._currentInvoiceId = null;
+        detailEl.classList.remove('is-loading');
+        detailEl.classList.add('has-load-error');
+        document.getElementById('ic-retry').onclick = () => this.showDetail(id);
+      } else {
+        App.notify('Не удалось обновить накладную', 'error');
+      }
     }
-  },
-
-  // Снять скелетон карточки; animate — карточка проявляется плавно (рендер идёт в том же
-  // кадре, поэтому прежняя накладная не мелькает).
-  _revealDetail(animate) {
-    const detailEl = document.getElementById('invoice-detail');
-    if (!detailEl?.classList.contains('is-loading')) return;
-    detailEl.classList.remove('is-loading');
-    const layout = document.getElementById('ic-layout');
-    if (!layout || !animate) return;
-    layout.classList.remove('is-entering');
-    void layout.offsetWidth; // перезапуск анимации
-    layout.classList.add('is-entering');
   },
 
   // Строка товара: «как в накладной» + позиция 1С, количество с пересчётом серым,

@@ -41,6 +41,7 @@ const Shortcuts = {
   },
 
   onKey(e) {
+    if (!App.ready) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л')) {
       e.preventDefault();
       this.openSearch();

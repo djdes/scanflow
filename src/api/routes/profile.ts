@@ -348,7 +348,8 @@ router.post('/lookup-telegram-chat-id', async (req: Request, res: Response) => {
   } catch (err) {
     const msg = (err as Error).message;
     if (msg.includes('401') && msg.includes('Unauthorized')) {
-      res.status(401).json({ error: 'Telegram не принял токен бота — проверьте его' });
+      // Токен бота — поле формы. 401 завершил бы действующий вход в ScanFlow.
+      res.status(400).json({ error: 'Telegram не принял токен бота — проверьте его' });
       return;
     }
     logger.warn('lookup: getMe failed', { error: msg });

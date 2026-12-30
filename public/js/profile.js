@@ -20,9 +20,33 @@
   }
 
   const Profile = {
-    async load() {
-      const r = await App.apiJson('/profile');
-      const data = r.data || {};
+    _request: 0,
+    async load(profile) {
+      // Прямая ссылка уже получила профиль при проверке входа. На переходах
+      // из меню не даём начать ввод, который затёр бы ответ сервера.
+      const request = ++this._request;
+      const section = document.getElementById('view-profile');
+      const state = document.getElementById('profile-load-state');
+      if (!profile) {
+        const grid = section.querySelector('.profile-grid');
+        grid.inert = true;
+        if (!state.hidden) state.textContent = 'Загружаем профиль…';
+        try {
+          profile = await App.apiJson('/profile', { timeoutMs: 12000 });
+          if (request !== this._request) return;
+        } catch (error) {
+          if (request !== this._request || error.status === 401) return;
+          if (state.hidden) throw error;
+          state.innerHTML = 'Не удалось загрузить профиль. <button type="button" class="btn btn-outline btn-sm">Повторить</button>';
+          state.querySelector('button').onclick = () => this.load();
+          return;
+        } finally {
+          if (request === this._request) grid.inert = false;
+        }
+      }
+      state.hidden = true;
+      section.classList.remove('profile-pending');
+      const data = profile.data || {};
 
       const emailEl = document.getElementById('profile-email');
       if (emailEl) emailEl.value = data.email || '';
@@ -459,11 +483,8 @@
       }
     },
 
-    init() {
-      if (this._wired) {
-        this.load();
-        return;
-      }
+    init(initialProfile) {
+      if (this._wired) return this.load(initialProfile);
       this._wired = true;
       document.getElementById('profile-phone-qr-btn').addEventListener('click', () => this.showPhoneQr());
       document.getElementById('profile-save').addEventListener('click', () => this.save());
@@ -480,7 +501,7 @@
       document
         .getElementById('profile-new-password-toggle')
         .addEventListener('click', () => this.togglePasswordVisibility());
-      this.load();
+      return this.load(initialProfile);
     },
   };
 

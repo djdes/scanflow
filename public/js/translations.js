@@ -108,7 +108,7 @@
     var qs = sp.toString();
     var target = '#/translations' + (qs ? '?' + qs : '');
     if (window.location.hash !== target) {
-      if (replace) history.replaceState(null, '', target);
+      if (replace) history.replaceState(history.state, '', target);
       else window.location.hash = target;
     }
   }

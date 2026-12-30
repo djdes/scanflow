@@ -1,0 +1,48 @@
+/* Один экран на время проверки входа и смены аккаунта. Диалог с кодом
+   подтверждения остаётся доступен, фон кабинета не принимает фокус. */
+#sf-entry { display: none; }
+html.sf-suspended body { visibility: hidden; }
+html.sf-starting body > :not(#sf-entry, .ui-guard) { visibility: hidden; }
+html.sf-starting #sf-entry {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  gap: 1rem;
+  background: var(--m-bg, var(--bg, #f7f6f3));
+  color: var(--m-text, var(--text, #37352f));
+  text-align: center;
+}
+#sf-entry strong {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  font-size: 1.25rem;
+  letter-spacing: -.025em;
+}
+#sf-entry strong::before {
+  content: "";
+  width: 1.65rem;
+  height: 1.65rem;
+  background: url(/icon.svg) center / contain no-repeat;
+}
+#sf-entry strong::after {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid #2383e238;
+  border-top-color: #2383e2;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #sf-entry strong::after { animation: sf-entry-spin .8s linear infinite; }
+}
+@keyframes sf-entry-spin { to { transform: rotate(360deg); } }
+#sf-entry:has(#sf-entry-error:not([hidden])) strong::after { display: none; }
+#sf-entry-error { max-width: 24rem; }
+#sf-entry-error[hidden] { display: none; }
+#sf-entry-error p { margin: 0 0 1rem; }

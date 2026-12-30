@@ -25,7 +25,7 @@ function listFixture() {
   const api = vi.fn();
   const menu = vi.fn();
   const { App, Invoices } = runInNewContext(
-    [js('view-position'), js('app'), js('invoices'), '({ App, Invoices });'].join('\n'),
+    [js('view-position'), js('session-view'), js('app'), js('invoices'), '({ App, Invoices });'].join('\n'),
     { document, window: {}, localStorage: storage, sessionStorage: storage, InvoiceCard: { openMenu: menu } },
   );
   Object.assign(App, { apiJson: api, notify: vi.fn() });
@@ -35,6 +35,15 @@ function listFixture() {
 }
 
 describe('обновление накладных без перезагрузки экрана', () => {
+  it('при переходе на вход не заменяет список сообщением об ошибке загрузки', async () => {
+    const { Invoices: list, api, App, tbody } = listFixture();
+    api.mockRejectedValueOnce(Object.assign(new Error('Вход устарел'), { status: 401 }));
+    await list.loadTable();
+    expect(tbody.innerHTML).not.toContain('Не удалось загрузить накладные');
+    expect(tbody.hasAttribute('aria-busy')).toBe(false);
+    expect(App.notify).not.toHaveBeenCalled();
+  });
+
   it('после оплаты и прочтения меняет только строку и действия меню, сохраняя выбор', async () => {
     const { Invoices: list, api, tbody, payment, row, menu } = listFixture();
     api.mockResolvedValueOnce(rows(10, 11));
@@ -146,7 +155,7 @@ it('мобильное автообновление сохраняет стра�
     return elements.get(id);
   } };
   const { App, Mobile } = runInNewContext(
-    [js('view-position'), js('mobile-core'), js('mobile'), '({ App, Mobile });'].join('\n'),
+    [js('view-position'), js('session-view'), js('mobile-core'), js('mobile'), '({ App, Mobile });'].join('\n'),
     { window: {}, localStorage: storage, document },
   );
   const data = rows(...Array.from({ length: 40 }, (_, i) => i + 1));

@@ -42,6 +42,9 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('magic-link HTTP ex
 
     const page = await request(app).get(`/magic/${token}`);
     expect(page.status).toBe(200);
+    expect(page.text).toContain('id="sf-entry"');
+    expect(page.text).toContain('name="viewport"');
+    expect(page.headers['referrer-policy']).toBe('no-referrer');
     expect(page.text).toContain(`/magic/${token}/consume`);
     expect(await userRepo.findByMagicToken(token)).toBeDefined();
 
@@ -55,6 +58,9 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('magic-link HTTP ex
 
     const second = await request(app).post(`/magic/${token}/consume`);
     expect(second.status).toBe(404);
+    const expired = await request(app).get(`/magic/${token}`).expect(404);
+    expect(expired.text).toContain('href="/?login=1"');
+    expect(expired.text).not.toContain('/consume');
   });
 
   async function insertUser(username: string, email: string | null, role = 'user'): Promise<number> {

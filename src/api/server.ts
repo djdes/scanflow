@@ -92,7 +92,9 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
     if (req.method === 'GET') {
       const mLocaleRoot = /^\/([a-z]{2})\/$/.exec(req.path);
       if (mLocaleRoot && isTargetLocale(mLocaleRoot[1])) {
-        return res.redirect(308, `/${mLocaleRoot[1]}`);
+        // /en/?login=1 должен открыть ту же форму, что и /en?login=1.
+        const query = req.url.slice(req.path.length);
+        return res.redirect(308, `/${mLocaleRoot[1]}${query}`);
       }
       const mLocaleBlog = /^\/([a-z]{2})\/blog\/$/.exec(req.path);
       if (mLocaleBlog && isTargetLocale(mLocaleBlog[1])) {
@@ -405,8 +407,28 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
     const token = req.params.token;
     const cookieLoc = parseCookie(req.headers.cookie, SITE_LOCALE_COOKIE);
     let loc: Locale = isLocale(cookieLoc) ? cookieLoc : DEFAULT_LOCALE;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    // У перехода из письма тот же первый кадр, что и у кабинета.
+    const magicPage = (title: string, detail: string, script = '') => `<!DOCTYPE html>
+<html lang="${escapeHtml(loc)}" class="sf-starting"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<link rel="stylesheet" href="/css/fonts.css"><link rel="stylesheet" href="/css/session-view.css">
+<style>body{margin:0;font:1rem/1.5 Geist,system-ui,sans-serif}h1{font-size:1.25rem}a{color:#176bc0}</style>
+</head><body>
+<main id="sf-entry" role="status" aria-label="${escapeHtml(detail || title)}">
+  <strong>ScanFlow</strong>
+  <div id="sf-entry-error"${script ? ' hidden' : ''}>
+    ${script ? '' : `<h1>${escapeHtml(title)}</h1>`}
+    <p>${escapeHtml(detail)}</p>
+    <a href="/?login=1">${escapeHtml(serverT(loc, 'email.cta.openCabinet'))}</a>
+  </div>
+</main>
+${script}
+</body></html>`;
     if (!/^[a-f0-9]{32}$/.test(token)) {
-      res.status(404).type('html').send(`<h1>${escapeHtml(serverT(loc, 'magic.invalidHeading'))}</h1><p>${escapeHtml(serverT(loc, 'magic.invalidText'))}</p>`);
+      res.status(404).type('html').send(magicPage(serverT(loc, 'magic.invalidHeading'), serverT(loc, 'magic.invalidText')));
       return;
     }
     let user;
@@ -414,23 +436,16 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
       user = await userRepo.findByMagicToken(token);
     } catch (e) {
       logger.error('magic-link lookup failed', { error: (e as Error).message });
-      res.status(500).type('html').send(`<h1>${escapeHtml(serverT(loc, 'magic.internalError'))}</h1>`);
+      res.status(500).type('html').send(magicPage(serverT(loc, 'magic.internalError'), ''));
       return;
     }
     if (!user) {
-      res.status(404).type('html').send(`<h1>${escapeHtml(serverT(loc, 'magic.invalidHeading'))}</h1><p>${escapeHtml(serverT(loc, 'magic.expiredText'))}</p>`);
+      res.status(404).type('html').send(magicPage(serverT(loc, 'magic.invalidHeading'), serverT(loc, 'magic.expiredText')));
       return;
     }
     if (user.locale && isLocale(user.locale)) loc = user.locale;
-    const title = escapeHtml(serverT(loc, 'magic.title'));
-    const opening = escapeHtml(serverT(loc, 'magic.opening'));
     const usedTextJson = safeScriptString(serverT(loc, 'magic.usedText'));
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.type('html').send(`<!DOCTYPE html>
-<html lang="${escapeHtml(loc)}"><head><meta charset="utf-8"><title>${title}</title>
-<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fafafa;color:#171717;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}p{font-size:14px;color:#737373}@media (prefers-color-scheme:dark){body{background:#000;color:#ededed}p{color:#a1a1a1}}</style>
-</head><body><p>${opening}</p>
+    res.type('html').send(magicPage(serverT(loc, 'magic.title'), serverT(loc, 'magic.opening'), `
 <script>
   (async () => {
     const usedText = ${usedTextJson};
@@ -442,17 +457,19 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
       const session = await response.json().catch(() => ({}));
       if (!response.ok || !session.apiKey) throw new Error('invalid magic link');
       localStorage.setItem('apiKey', session.apiKey);
+      sessionStorage.removeItem('apiKey');
+      localStorage.removeItem('superadminSession');
+      localStorage.removeItem('impersonationProof');
       localStorage.setItem('adminUsername', session.username);
       localStorage.setItem('adminRole', session.role);
       location.replace('/app.html#/onboarding');
     } catch (e) {
-      const p = document.createElement('p');
-      p.textContent = usedText;
-      document.body.replaceChildren(p);
+      const error = document.getElementById('sf-entry-error');
+      error.querySelector('p').textContent = usedText;
+      error.hidden = false;
     }
   })();
-</script>
-</body></html>`);
+</script>`));
   });
 
   // POST /magic/:token/consume — atomically exchange a valid one-time link for

@@ -233,10 +233,10 @@ describe('POST /api/profile/lookup-telegram-chat-id', () => {
     expect(res.status).toBe(400);
   });
 
-  it('returns 401 if Telegram says token is invalid', async () => {
+  it('reports a rejected Telegram token as bad input without expiring the ScanFlow session', async () => {
     (getMe as any).mockRejectedValueOnce(new Error('Telegram API getMe failed: 401 Unauthorized'));
     const res = await request(makeApp()).post('/api/profile/lookup-telegram-chat-id').send({});
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(400);
     expect(res.body.error).toContain('Telegram не принял токен бота');
   });
 

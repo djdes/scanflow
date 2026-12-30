@@ -750,6 +750,7 @@
         if (e.key === STORAGE_KEY && e.newValue) {
           var nextLoc = e.newValue.split(':')[0];
           if (nextLoc && nextLoc !== state.locale && state.mode !== 'public') {
+            if (typeof SessionView !== 'undefined') SessionView.leave();
             location.reload();
           }
         }
@@ -788,6 +789,7 @@
         writeCookie(PENDING_COOKIE, hasKey ? '' : locale, hasKey ? -1 : 7 * 86400);
         try { localStorage.setItem(STORAGE_KEY, locale + ':' + Date.now()); } catch (e) { /* ignore */ }
         if (!o.noReload) {
+          if (typeof SessionView !== 'undefined') SessionView.leave();
           location.reload();
           return;
         }
