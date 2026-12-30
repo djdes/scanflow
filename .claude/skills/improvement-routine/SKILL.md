@@ -53,6 +53,7 @@ gh api -X GET search/repositories -f q="topic:claude-skills stars:>100" -f sort=
 | HASSR-Online | главная без JS кабинета: патч склейки манифестов route groups в Next (#370, слит 04.12) |
 | scanflow, OrdersFlow | `lastmod` в sitemap без «сегодня» (27.11) |
 | scanflow, ProjectsFlow, TasksFlow | `Clean-param` в robots.txt — метки рекламы и `ysclid` склеиваются в Яндексе (04.12; у HASSR и OrdersFlow было) |
+| OrdersFlow, scanflow | `max-image-preview:large` — крупная картинка в выдаче Google и Discover (15.12, OrdersFlow #38 и scanflow) |
 
 Дополняй таблицу в каждом PR этого скилла — или полагайся на `ledger.mjs`.
 
@@ -143,6 +144,9 @@ sitemap scanflow и OrdersFlow.
 RSS, PNG в og:image, FAQPage, BreadcrumbList, hreflang по исходникам всех репозиториев, сеть не нужна. Пустая клетка
 там, где у соседей «+», — готовый PR с образцом под рукой (так найден Clean-param 04.12: был у HASSR и OrdersFlow,
 не было у трёх других). Запускать в п. 0 вместе с `seo-grep.sh`.
+Строка `max-img-prev` в `seo-parity.sh` (15.12): grep `max-image-preview` по `<head>` всех сайтов — пусто у всех,
+находка для каждого. Шире: раз в месяц сверять матрицу со списком «мета-директив Google» (`max-snippet`,
+`max-image-preview`, `unavailable_after`, `notranslate`) — дешёвые правки без дизайна. Осталось: ProjectsFlow, TasksFlow, HASSR-Online.
 Кандидаты на следующие разы: проверка сниппетов через Rich Results Test в Playwright;
 ежемесячный отчёт по позициям из Яндекс.Вебмастера (нужен токен в секретах среды);
 снимки «до/после» визуальных PR прямо в описании (скилл visual-check).

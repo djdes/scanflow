@@ -14,6 +14,7 @@ declare -A PAT=(
   [FAQPage]='FAQPage'
   [BreadcrumbList]='BreadcrumbList'
   [hreflang]='hreflang'
+  [max-img-prev]='max-image-preview'
 )
 printf '%-15s' ''; for r in $REPOS; do printf '%-14s' "$r"; done; echo
 for k in "${!PAT[@]}"; do
