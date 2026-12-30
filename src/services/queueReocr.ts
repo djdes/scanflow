@@ -62,6 +62,7 @@ export type MapperLike = Pick<NomenclatureMapper, 'map' | 'mapSupplierOverride'>
 
 export interface ProposedLine {
   original_name: string;
+  payment_group?: string | null;
   mapped_name: string | null;
   onec_guid: string | null;
   mapping_confidence: number;
@@ -196,6 +197,7 @@ export async function buildProposedLines(
 
     out.push({
       original_name: orig.name,
+      payment_group: orig.payment_group,
       mapped_name: mapping.mapped_name ?? null,
       onec_guid: mapping.onec_guid ?? null,
       mapping_confidence: Number(mapping.confidence) || 0,
@@ -860,6 +862,7 @@ export class ReocrApplyError extends Error {
 function toReplacementLine(p: ProposedLine): ReplacementLine {
   return {
     original_name: p.original_name,
+    payment_group: p.payment_group,
     mapped_name: p.mapped_name,
     quantity: toNumber(p.quantity),
     unit: p.unit,
@@ -889,6 +892,7 @@ function toReplacementLine(p: ProposedLine): ReplacementLine {
 function fromStoredItem(i: InvoiceItem): ReplacementLine {
   return {
     original_name: i.original_name,
+    payment_group: i.payment_group,
     mapped_name: i.mapped_name ?? null,
     quantity: toNumber(i.quantity),
     unit: i.unit ?? null,

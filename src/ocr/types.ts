@@ -34,6 +34,8 @@ export interface ParsedInvoiceData {
 
 export interface ParsedInvoiceItem {
   name: string;
+  /** Для назначения платежа. Не меняет название и подбор позиции 1С. */
+  payment_group?: string | null;
   quantity?: number;
   unit?: string;
   price?: number;

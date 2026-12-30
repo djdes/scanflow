@@ -2951,6 +2951,16 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 105,
+    name: 'invoice_items.payment_group',
+    detect: exec => hasColumn(exec, 'invoice_items', 'payment_group'),
+    run: async exec => {
+      if (!(await hasColumn(exec, 'invoice_items', 'payment_group'))) {
+        await exec.query('ALTER TABLE invoice_items ADD COLUMN payment_group VARCHAR(64) NULL');
+      }
+    },
+  },
 ];
 
 export async function runMigrations(pool: Pool): Promise<void> {

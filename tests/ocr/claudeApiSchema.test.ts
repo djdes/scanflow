@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSystemBlocks, buildInvoiceSchema, CatalogEntry } from '../../src/ocr/claudeApiAnalyzer';
+import { buildPrompt, buildSystemBlocks, buildInvoiceSchema, CatalogEntry } from '../../src/ocr/claudeApiAnalyzer';
 
 const CATALOG: CatalogEntry[] = [
   { guid: 'g1', name: 'Молоко 1л', unit: 'шт' },
@@ -62,6 +62,18 @@ function walkStats(s: any): { unions: number; optionalTop: number; optionalItem:
 }
 
 describe('buildInvoiceSchema', () => {
+  it('просит модель классифицировать каждую строку отдельно от названия для 1С', () => {
+    for (const withCatalog of [false, true]) {
+      const item = (buildInvoiceSchema(withCatalog) as any).properties.items.items;
+      expect(item.required).toContain('payment_group');
+      expect(item.properties.payment_group.enum).toEqual(expect.arrayContaining(['бакалея', 'консервы', 'услуги', 'прочее']));
+    }
+    for (const prompt of [buildSystemBlocks()[0], buildPrompt()]) {
+      expect(prompt).toContain('payment_group');
+      expect(prompt).toContain('бакалея');
+    }
+  });
+
   it('is a closed object; requires invoice_type + core header fields + items', () => {
     const s = buildInvoiceSchema(false) as any;
     expect(s.type).toBe('object');

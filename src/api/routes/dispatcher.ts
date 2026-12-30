@@ -619,6 +619,7 @@ router.post('/result/:invoiceId', async (req: Request, res: Response) => {
         mapping_reason: mapping?.mapping_reason ?? null,
         onec_guid: mapping?.onec_guid ?? undefined,
         row_no: it.row_no ?? null,
+        payment_group: it.payment_group,
       });
       void inserted;
     }

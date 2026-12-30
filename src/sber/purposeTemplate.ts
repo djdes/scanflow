@@ -1,3 +1,5 @@
+import { FOOD_GROUPS, inferPaymentGroup, normalizePaymentGroup } from '../ocr/paymentGroup';
+
 export interface PurposeContext {
   invoice_number: string | null;
   invoice_date: string | null; // ISO YYYY-MM-DD
@@ -6,7 +8,7 @@ export interface PurposeContext {
   vat_rate: number | null;
   supplier: string | null;
   invoice_type?: string | null;
-  items?: readonly { original_name: string; vat_rate: number | null }[];
+  items?: readonly { original_name: string; vat_rate: number | null; payment_group?: string | null }[];
   contract_number?: string | null;
   contract_date?: string | null;
 }
@@ -35,8 +37,7 @@ function longDate(iso: string | null): string {
   return `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]} г.`;
 }
 
-// Склоняем только знакомые формулировки услуг. Произвольные товарные названия,
-// артикулы и марки из документа оставляем в исходной форме.
+// Для отдельной услуги сохраняем конкретику и склоняем знакомые формулировки.
 function serviceName(name: string): string | null {
   const parts = name.split(/,\s*/);
   const result: string[] = [];
@@ -49,35 +50,66 @@ function serviceName(name: string): string | null {
   return result.join(', ');
 }
 
+// Если определить группу не удалось, берём только короткое название.
+// Пропускаем упаковку, марки в кавычках и целиком токены вроде М-42 и 100мл.
+function shortName(name: string): string {
+  const clean = name.replace(/\([^)]*\)|"[^"]*"|\[[^\]]*\]/g, ' ');
+  const words = (clean.toLowerCase().match(/[\p{L}\p{N}-]+/gu) ?? []).filter(word =>
+    word.length >= 3 && word.length <= 24 && /^\p{L}+(?:-\p{L}+)*$/u.test(word)
+    && !/^(?:код|sku|арт|артикул|гост|ндс|без|для|руб|штук[аи]?|упак|пач|кор|компл|грамм|литр|сорт|размер|модель|товар|позиция)$/.test(word));
+  if (!words.length) return '';
+  const count = /(?:ое|ая|ый|ий|ые|ие|яя|ее)$/.test(words[0]) ? 2 : 1;
+  return words.slice(0, count).join(' ');
+}
+
+const foodGroups = new Set<string>(FOOD_GROUPS);
+const accusative = new Map([
+  ['бытовая химия', 'бытовую химию'], ['одноразовая посуда', 'одноразовую посуду'],
+  ['электроника', 'электронику'], ['одежда и обувь', 'одежду и обувь'], ['косметика', 'косметику'],
+]);
+
 function paymentSubject(items: PurposeContext['items'], limit: number): string {
-  if (!items?.length || limit < 12) return '';
-  const names = new Map<string, string>();
+  if (!items?.length || limit < 10) return '';
+  const goods = new Set<string>();
+  const services = new Map<string, string>();
+  const unknown = new Set<string>();
   for (const item of items) {
     const name = sanitizePurpose(item.original_name || '').replace(/\s+/g, ' ').trim().replace(/[.,;]+$/, '');
-    const key = name.toLowerCase();
-    if (name && !names.has(key)) names.set(key, name);
+    const group = normalizePaymentGroup(item.payment_group) ?? inferPaymentGroup(name);
+    if (group && group !== 'услуги' && group !== 'прочее') goods.add(group);
+    else if (name && (group === 'услуги' || serviceName(name))) services.set(name.toLowerCase(), name);
+    else if (name) unknown.add(shortName(name));
   }
-  const labels = [...names.values()];
-  if (!labels.length) return '';
-  const services = labels.map(serviceName);
-  if (labels.length === 1 && services[0] && services[0].length + 4 <= limit) return ' за ' + services[0];
-  if (labels.length === 1 && labels[0].length + 6 <= limit) return ` за "${labels[0]}"`;
-  const kind = services.every(Boolean) ? 'услуги' : services.some(Boolean) ? 'товары и услуги'
-    : labels.length === 1 ? 'товар' : 'товары';
+
+  const hasGoods = goods.size + unknown.size > 0;
+  if (!hasGoods && !services.size) return '';
+  if (!hasGoods && services.size === 1) {
+    const service = serviceName([...services.values()][0]);
+    if (service && service.length + 4 <= limit) return ' за ' + service;
+  }
+
+  const foodOnly = hasGoods && !services.size && !unknown.size && [...goods].every(g => foodGroups.has(g));
+  if (!foodOnly && !services.size && !unknown.size && goods.size === 1) {
+    const [group] = goods;
+    const phrase = ' за ' + (accusative.get(group) ?? group);
+    if (phrase.length <= limit) return phrase;
+  }
+  const kind = foodOnly ? 'продукты питания'
+    : !hasGoods ? 'услуги'
+    : services.size ? 'товары и услуги' : 'товары';
   const prefix = ' за ' + kind;
-  const all = `${prefix} (${labels.join(', ')})`;
-  if (all.length <= limit) return all;
-  // В длинных списках оставляем место для нескольких разных позиций и отметки о пропуске.
-  const width = Math.max(12, Math.floor((limit - prefix.length - 12) / Math.min(labels.length, 3)));
-  const shown: string[] = [];
-  for (const name of labels) {
-    const short = name.length <= width ? name : name.slice(0, width - 3).replace(/\s+\S*$/, '') + '...';
-    const tail = shown.length + 1 < labels.length ? ' и др.' : '';
-    if (`${prefix} (${[...shown, short].join(', ')}${tail})`.length > limit) break;
-    shown.push(short);
+  if (prefix.length > limit) return hasGoods && !services.size ? ' за товары' : '';
+
+  if (foodOnly) goods.delete('продукты питания');
+  const serviceLabels = [...services.keys()].map(s => hasGoods ? shortName(s) : s);
+  const labels = [...new Set([...goods, ...unknown, ...serviceLabels].filter(Boolean))];
+  // Сокращаем только по границе групп. Номер договора и НДС уже зарезервированы.
+  for (let count = Math.min(labels.length, 3); count > 0; count--) {
+    const list = labels.slice(0, count).join(', ') + (count < labels.length ? ' и др.' : '');
+    const phrase = prefix + ' (' + list + ')';
+    if (phrase.length <= limit) return phrase;
   }
-  if (!shown.length) return prefix.length <= limit ? prefix : '';
-  return `${prefix} (${shown.join(', ')}${shown.length < labels.length ? ' и др.' : ''})`;
+  return prefix;
 }
 
 function formatVatClause(ctx: PurposeContext): string {

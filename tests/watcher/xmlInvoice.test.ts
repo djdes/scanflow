@@ -227,6 +227,7 @@ describe('FileWatcher.processFile — УПД в XML', () => {
     vi.mocked(mapItemsWithAi).mockResolvedValue({
       success: true,
       matched: new Map([['0', { catalog_idx: 1, guid: 'g-milk', name: 'Молоко 3,2% 1л', pack_size: null, unit_override: null }]]),
+      paymentGroups: new Map([['0', 'молочная продукция'], ['1', 'молочная продукция']]),
     });
     const name = `upload-${uniq}.xml`;
     const inbox = put('upd_503_ul_win1251.xml', config.inboxDir, name);
@@ -234,6 +235,8 @@ describe('FileWatcher.processFile — УПД в XML', () => {
     await watcher().processFile(inbox, name, undefined, { source: 'email', ownerUserId: 5 });
 
     expect(mapItemsWithAi).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(mapItemsWithAi).mock.calls[0][3]).toEqual({ withGroups: true });
+    expect(repo.addItem.mock.calls[1][0].payment_group).toBe('молочная продукция');
     const [items, catalog, target] = vi.mocked(mapItemsWithAi).mock.calls[0];
     expect(items.map(i => i.key)).toEqual(['0', '1', '2', '3']);
     expect(items[1]).toEqual({ key: '1', name: 'Сыр "Российский" 50%', unit: 'кг' });

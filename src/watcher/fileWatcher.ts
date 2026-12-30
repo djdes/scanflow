@@ -601,6 +601,7 @@ export class FileWatcher {
       await invoiceRepo.addItem({
         invoice_id: invoiceId,
         original_name: item.name,
+        payment_group: item.payment_group,
         mapped_name: mapping.mapped_name,
         quantity: resolved.quantity ?? undefined,
         unit: resolved.unit ?? undefined,
@@ -729,6 +730,7 @@ export class FileWatcher {
       await invoiceRepo.addItem({
         invoice_id: targetInvoiceId,
         original_name: item.name,
+        payment_group: item.payment_group,
         mapped_name: mapping.mapped_name,
         quantity: r.quantity ?? undefined,
         unit: r.unit ?? undefined,
@@ -1345,6 +1347,7 @@ export class FileWatcher {
                 await invoiceRepo.addItem({
                   invoice_id: targetInvoiceId,
                   original_name: item.name,
+                  payment_group: item.payment_group,
                   mapped_name: mapping.mapped_name,
                   quantity: mergedResolved.quantity ?? undefined,
                   unit: mergedResolved.unit ?? undefined,
@@ -1561,6 +1564,7 @@ export class FileWatcher {
         await invoiceRepo.addItem({
           invoice_id: targetInvoiceId,
           original_name: item.name,
+          payment_group: item.payment_group,
           mapped_name: mapping.mapped_name,
           quantity: resolved.quantity ?? undefined,
           unit: resolved.unit ?? undefined,
@@ -1939,12 +1943,12 @@ export class FileWatcher {
    */
   private async saveXmlItems(invoiceId: number, parsed: ParsedInvoiceData, mappingOwnerId: number): Promise<void> {
     const mappingContext = { supplierInn: parsed.supplier_inn, supplierName: parsed.supplier };
-    const llmPicks = await this.llmPicksForXml(parsed.items, mappingOwnerId);
+    const { picks, paymentGroups } = await this.llmPicksForXml(parsed.items, mappingOwnerId);
     for (const [k, item] of parsed.items.entries()) {
       if (!item.name) continue;
       let mapping: MappingResult;
       const supplierOverride = await this.mapper.mapSupplierOverride(item.name, mappingOwnerId, mappingContext);
-      const llmPicked = llmPicks.get(k);
+      const llmPicked = picks.get(k);
       if (supplierOverride) {
         mapping = supplierOverride;
       } else if (llmPicked) {
@@ -1957,6 +1961,7 @@ export class FileWatcher {
       await invoiceRepo.addItem({
         invoice_id: invoiceId,
         original_name: item.name,
+        payment_group: paymentGroups?.get(String(k)),
         mapped_name: mapping.mapped_name,
         quantity: resolved.quantity ?? undefined,
         unit: resolved.unit ?? undefined,
@@ -1987,44 +1992,50 @@ export class FileWatcher {
    * Выбор позиции 1С ИИ для строк XML. У фото его делает сам вызов
    * распознавания (catalog_idx), если включён LLM-маппер; у XML распознавания
    * нет, поэтому — отдельный запрос сопоставления, тот же, что у кнопки
-   * «LLM-маппинг». Сбой — не ошибка накладной: останется обычный подбор.
+   * «LLM-маппинг». В нём же получаем группы для платежа независимо от совпадений
+   * в 1С. Сбой — не ошибка накладной: останется обычный подбор.
    */
   private async llmPicksForXml(
     items: ParsedInvoiceItem[],
     ownerUserId: number,
-  ): Promise<Map<number, { guid: string; name: string; unit: string | null }>> {
+  ): Promise<{
+    picks: Map<number, { guid: string; name: string; unit: string | null }>;
+    paymentGroups?: Map<string, string>;
+  }> {
     const picks = new Map<number, { guid: string; name: string; unit: string | null }>();
     const named = items.flatMap((it, k) => (it.name ? [{ key: String(k), name: it.name, unit: it.unit ?? null }] : []));
-    if (ownerUserId <= 0 || named.length === 0) return picks;
+    if (ownerUserId <= 0 || named.length === 0) return { picks };
     // Ответ запроса сопоставления ограничен (max_tokens 4096 ≈ 150 строк):
     // на огромном документе он обрезался бы — сразу обычный подбор.
     if (named.length > XML_LLM_MAP_MAX_ITEMS) {
       logger.info('XML invoice: too many lines for one LLM mapping call, using rules and fuzzy match', { lines: named.length });
-      return picks;
+      return { picks };
     }
     try {
       const cfg = await invoiceRepo.getAnalyzerConfig();
-      if (!cfg.llm_mapper_enabled) return picks;
+      if (!cfg.llm_mapper_enabled) return { picks };
       // Модель из настроек (ИИ-шлюз); недоступна — catch ниже, подбор правилами.
       const target = aiTargetFromConfig(cfg);
       const catalog = await onecNomenclatureRepo.listItems({ ownerUserId, excludeFolders: true });
-      if (catalog.length === 0) return picks;
+      if (catalog.length === 0) return { picks };
       const result = await mapItemsWithAi(
         named,
         catalog.map(r => ({ guid: r.guid, name: r.name, unit: r.unit })),
         target,
+        { withGroups: true },
       );
       if (!result.success || !result.matched) {
         logger.warn('XML invoice: LLM mapping failed, using rules and fuzzy match', { error: result.error });
-        return picks;
+        return { picks };
       }
       for (const [key, hit] of result.matched) {
         picks.set(Number(key), { guid: hit.guid, name: hit.name, unit: catalog[hit.catalog_idx - 1]?.unit ?? null });
       }
+      return { picks, paymentGroups: result.paymentGroups };
     } catch (err) {
       logger.warn('XML invoice: LLM mapping failed, using rules and fuzzy match', { error: (err as Error).message });
     }
-    return picks;
+    return { picks };
   }
 
   /** Файл накладной — в processed/ или failed/. Его уже может не быть: ENOENT — норма (правило 7). */
