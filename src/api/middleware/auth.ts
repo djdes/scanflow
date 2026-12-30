@@ -43,7 +43,7 @@ export async function apiKeyAuth(req: Request, res: Response, next: NextFunction
     || (typeof req.query.api_key === 'string' ? req.query.api_key : undefined);
   const fullPath = (req.baseUrl || '') + (req.path || '');
   const isWhitelisted = QUERY_KEY_WHITELIST.some(rx => rx.test(fullPath));
-  const providedKey = headerKey || (isWhitelisted || req.query.api_key ? rawQueryKey : undefined);
+  const providedKey = headerKey || (isWhitelisted ? rawQueryKey : undefined);
 
   if (!providedKey) {
     logger.warn('Unauthorized API access attempt (no key)', { ip: req.ip, path: req.path });
@@ -55,7 +55,7 @@ export async function apiKeyAuth(req: Request, res: Response, next: NextFunction
   if (user) {
     if (user.is_blocked) {
       logger.warn('Blocked user attempted API access', { userId: user.id, username: user.username, path: req.path });
-      res.status(403).json({ error: 'Доступ к аккаунту приостановлен администратором' });
+      res.status(403).json({ error: 'Доступ к аккаунту приостановлен администратором', code: 'account_blocked' });
       return;
     }
     req.user = {
@@ -114,7 +114,7 @@ export async function apiKeyAuthQueryAllowed(req: Request, res: Response, next: 
     return;
   }
   if (user.is_blocked) {
-    res.status(403).json({ error: 'Доступ к аккаунту приостановлен администратором' });
+    res.status(403).json({ error: 'Доступ к аккаунту приостановлен администратором', code: 'account_blocked' });
     return;
   }
 
@@ -128,7 +128,9 @@ export async function apiKeyAuthQueryAllowed(req: Request, res: Response, next: 
     tariff_limit: user.tariff_limit,
     tariff_expires_at: user.tariff_expires_at,
     locale: user.locale ?? null,
+    currency_pref: user.currency_pref ?? null,
     can_edit_translations: Boolean(user.can_edit_translations),
   };
+  if (await antiCloneGuard(req, res)) return;
   next();
 }

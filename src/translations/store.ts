@@ -307,6 +307,36 @@ export async function upsertManualOverride(input: {
   noteTranslationWrite(input.locale);
 }
 
+/** Пакетная запись ручных переводов (для импорта больших словарей без таймаута). */
+export async function upsertManualOverridesBulk(
+  locale: Locale,
+  entries: ReadonlyArray<{ key: string; value: string; sourceRu: string | null }>,
+  userId: number,
+): Promise<void> {
+  if (entries.length === 0) return;
+  const CHUNK = 50;
+  for (let i = 0; i < entries.length; i += CHUNK) {
+    const slice = entries.slice(i, i + CHUNK);
+    const tuples = slice.map(() => '(?, ?, ?, ?, ?, NOW(), NOW())').join(', ');
+    const params: unknown[] = [];
+    for (const e of slice) {
+      params.push(locale, e.key, e.value, e.sourceRu, userId);
+    }
+    await getDb()
+      .prepare(
+        `INSERT INTO translation_overrides (locale, msg_key, value, source_ru, updated_by_id, created_at, updated_at)
+         VALUES ${tuples}
+         ON DUPLICATE KEY UPDATE
+           value = VALUES(value),
+           source_ru = VALUES(source_ru),
+           updated_by_id = VALUES(updated_by_id),
+           updated_at = NOW()`,
+      )
+      .run(...params);
+  }
+  noteTranslationWrite(locale);
+}
+
 export async function deleteOverride(locale: Locale, key: string): Promise<void> {
   await getDb()
     .prepare('DELETE FROM translation_overrides WHERE locale = ? AND msg_key = ?')

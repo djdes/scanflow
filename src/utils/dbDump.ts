@@ -21,8 +21,39 @@ export async function dumpDatabaseTo(file: string): Promise<DumpResult> {
   const conn: PoolConnection = await getPool().getConnection();
   const gz = zlib.createGzip({ level: 9 });
   const out = fs.createWriteStream(tmp);
+  let streamError: Error | null = null;
+  let rejectFinish: ((err: Error) => void) | null = null;
+  const onStreamError = (err: Error) => {
+    if (!streamError) streamError = err;
+    if (rejectFinish) rejectFinish(err);
+  };
+  gz.on('error', onStreamError);
+  out.on('error', onStreamError);
+  const outFinished = new Promise<void>((resolve, reject) => {
+    rejectFinish = reject;
+    out.once('finish', () => {
+      if (streamError) reject(streamError);
+      else resolve();
+    });
+  });
+  // Suppress unhandled rejection if we abort before awaiting outFinished.
+  outFinished.catch(() => {});
+
   gz.pipe(out);
-  const write = (s: string) => new Promise<void>(resolve => { if (!gz.write(s)) gz.once('drain', () => resolve()); else resolve(); });
+  const write = (s: string) => new Promise<void>((resolve, reject) => {
+    if (streamError) { reject(streamError); return; }
+    if (gz.write(s)) { resolve(); return; }
+    const onDrain = () => { cleanup(); resolve(); };
+    const onErr = (err: Error) => { cleanup(); reject(err); };
+    const cleanup = () => {
+      gz.off('drain', onDrain);
+      gz.off('error', onErr);
+      out.off('error', onErr);
+    };
+    gz.once('drain', onDrain);
+    gz.once('error', onErr);
+    out.once('error', onErr);
+  });
   let tables = 0;
   let rows = 0;
   try {
@@ -38,9 +69,16 @@ export async function dumpDatabaseTo(file: string): Promise<DumpResult> {
       const [cols] = await conn.query<RowDataPacket[]>(
         'SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [t]);
       const colList = cols.map(x => '`' + x.c + '`').join(',');
+      const [pkCols] = await conn.query<RowDataPacket[]>(
+        `SELECT COLUMN_NAME AS c FROM information_schema.KEY_COLUMN_USAGE
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'
+          ORDER BY ORDINAL_POSITION`, [t]);
+      const orderClause = pkCols.length > 0
+        ? ` ORDER BY ${pkCols.map(x => '`' + x.c + '`').join(', ')}`
+        : '';
       // Постранично по 2000 строк: даже журналы в сотни тысяч строк не держим в памяти целиком.
       for (let offset = 0; ; offset += 2000) {
-        const [data] = await conn.query({ sql: `SELECT * FROM \`${t}\` LIMIT 2000 OFFSET ${offset}`, rowsAsArray: true }) as unknown as [unknown[][]];
+        const [data] = await conn.query({ sql: `SELECT * FROM \`${t}\`${orderClause} LIMIT 2000 OFFSET ${offset}`, rowsAsArray: true }) as unknown as [unknown[][]];
         if (!data.length) break;
         for (let i = 0; i < data.length; i += 500) {
           const chunk = data.slice(i, i + 500).map(r => '(' + r.map(v => conn.escape(v)).join(',') + ')').join(',\n');
@@ -64,8 +102,15 @@ export async function dumpDatabaseTo(file: string): Promise<DumpResult> {
     conn.release();
   }
   gz.end();
-  await new Promise<void>((resolve, reject) => { out.on('finish', () => resolve()); out.on('error', reject); });
-  fs.renameSync(tmp, file);
+  try {
+    await outFinished;
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    gz.destroy();
+    out.destroy();
+    fs.promises.unlink(tmp).catch(() => {});
+    throw err;
+  }
   return { file, bytes: fs.statSync(file).size, tables, rows };
 }
 

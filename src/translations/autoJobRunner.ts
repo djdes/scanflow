@@ -298,6 +298,7 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[], a
   const heartbeat = setInterval(() => {
     patchJob(jobId, (c) => c).catch(() => {});
   }, AUTO_JOB_HEARTBEAT_MS);
+  heartbeat.unref?.();
 
   let batchesDone = 0;
   // Если осталось больше пятой части каталога, порог 80% ещё недостижим.
@@ -477,6 +478,9 @@ async function runJobLoop(jobId: string, locale: TargetLocale, keys: string[], a
         await maybeAutoPublishLocale(locale, { id: current.startedBy, name: current.startedByName });
       }
       await notifyAdminJobFinished({ ...current, status: 'done' });
+      // Stop this locale's heartbeat BEFORE recursing into the next locale,
+      // otherwise up to 17 intervals stack up until the entire queue finishes.
+      clearInterval(heartbeat);
       return runJobLoop(jobId, nextLocale, missing);
     }
     await finishJob(jobId, 'done', null, published);

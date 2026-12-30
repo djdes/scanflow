@@ -25,13 +25,18 @@ export interface BulkResult {
 }
 
 async function loopbackPost(path: string, apiKey: string): Promise<{ status: number; json: Record<string, unknown> }> {
-  const res = await fetch(`http://127.0.0.1:${config.apiPort}${path}`, {
-    method: 'POST',
-    headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json', ...internalCallHeaders() },
-    body: '{}',
-  });
-  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  return { status: res.status, json };
+  try {
+    const res = await fetch(`http://127.0.0.1:${config.apiPort}${path}`, {
+      method: 'POST',
+      headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json', ...internalCallHeaders() },
+      body: '{}',
+      signal: AbortSignal.timeout(30_000),
+    });
+    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { status: res.status, json };
+  } catch {
+    return { status: 0, json: {} };
+  }
 }
 
 export async function bulkSend1c(invoices: Invoice[], apiKey: string): Promise<BulkResult> {
@@ -50,6 +55,8 @@ export async function bulkSend1c(invoices: Invoice[], apiKey: string): Promise<B
     const { status, json } = await loopbackPost(`/api/invoices/${inv.id}/send`, apiKey);
     if (status === 200) sent++;
     else if (status === 409 && json.code === 'incomplete_pages') skipped.push({ id: inv.id, reason: 'incomplete_pages' });
+    else if (status === 409 && json.code === 'purchase_review') skipped.push({ id: inv.id, reason: 'purchase_review' });
+    else if (status === 409 && json.needs_approval) skipped.push({ id: inv.id, reason: 'over_threshold' });
     else if (status === 400) skipped.push({ id: inv.id, reason: 'not_processed' });
     else skipped.push({ id: inv.id, reason: 'error' });
   }

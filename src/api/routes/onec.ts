@@ -37,6 +37,14 @@ function hasMcpCatalog(ownerUserId: number): boolean {
   }
 }
 
+// В проде доверяем только настроенному PUBLIC_ORIGIN / PUBLIC_BASE_URL,
+// а не клиентскому заголовку Host (защита от Host Header Injection).
+function publicOrigin(req: Request): string {
+  if (process.env.PUBLIC_ORIGIN) return process.env.PUBLIC_ORIGIN.replace(/\/$/, '');
+  if (process.env.NODE_ENV === 'production') return config.publicBaseUrl.replace(/\/$/, '');
+  return `${req.protocol}://${req.get('host') || 'localhost'}`;
+}
+
 // ПУБЛИЧНЫЙ: обменивает одноразовый код на scoped-токен подключения 1С.
 onecPairRouter.post('/', async (req: Request, res: Response) => {
   const code = String(req.body?.code || '').trim();
@@ -46,7 +54,7 @@ onecPairRouter.post('/', async (req: Request, res: Response) => {
   const created = await onecConnectionRepo.create(
     redeemed.ownerUserId, redeemed.baseName || 'Подключение 1С',
   );
-  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  const baseUrl = publicOrigin(req);
   res.setHeader('Cache-Control', 'no-store');
   return res.status(201).json({
     data: {
@@ -132,7 +140,7 @@ onecAdminRouter.get('/connections', async (req: Request, res: Response) => {
     onecConnectionRepo.list(ownerUserId),
     onecNomenclatureRepo.stats(ownerUserId),
     syncStateRepo.getNomenclatureSyncState(ownerUserId),
-    integrationEventRepo.last1cPollAt(),
+    integrationEventRepo.last1cPollAtForOwner(ownerUserId),
   ]);
   res.json({ data: { connections, catalog, sync_state: syncState, last_poll_at: lastPoll, mcp_configured: hasMcpCatalog(ownerUserId) } });
 });
@@ -165,7 +173,7 @@ onecAdminRouter.post('/connections', async (req: Request, res: Response) => {
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Укажите название базы 1С' });
   const created = await onecConnectionRepo.create(req.user?.id ?? -1, name);
-  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  const baseUrl = publicOrigin(req);
   res.setHeader('Cache-Control', 'no-store');
   res.status(201).json({
     data: {
@@ -187,7 +195,7 @@ onecAdminRouter.delete('/connections/:id', async (req: Request, res: Response) =
 });
 
 onecAdminRouter.get('/setup', async (req: Request, res: Response) => {
-  const baseUrl = `${req.protocol}://${req.get('host')}/api/onec/exchange`;
+  const baseUrl = `${publicOrigin(req)}/api/onec/exchange`;
   res.json({ data: {
     exchange_url: baseUrl,
     steps: [

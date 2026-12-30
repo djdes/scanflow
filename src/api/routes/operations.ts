@@ -156,13 +156,17 @@ async function executeApprovedAction(req: Request, approval: ApprovalRequestRow)
     return;
   }
   const apiKey = req.headers['x-api-key'];
+  const payload = approval.requested_amount != null
+    ? { amount_override: Number(approval.requested_amount) }
+    : {};
   const response = await fetch(`http://127.0.0.1:${config.apiPort}/api/invoices/${approval.invoice_id}/send-sber`, {
     method: 'POST',
     headers: {
       'X-API-Key': String(apiKey || ''), 'Content-Type': 'application/json',
       'X-Approval-Execution': String(approval.id), ...internalCallHeaders(),
     },
-    body: JSON.stringify({}),
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { error?: string };
@@ -171,13 +175,16 @@ async function executeApprovedAction(req: Request, approval: ApprovalRequestRow)
 }
 
 async function canDecideApproval(req: Request, approval: ApprovalRequestRow): Promise<boolean> {
-  if (req.user?.role === 'admin') return true;
   if (!req.user?.id || !(await canAccessInvoice(req, approval.invoice_id))) return false;
+  if (req.user.role === 'admin') return true;
   const delegation = await approvalDelegateRepo.activeForUser(req.user.id);
   if (!delegation) return false;
   if (delegation.max_amount == null) return true;
   const invoice = await invoiceRepo.getById(approval.invoice_id);
-  return Number(invoice?.total_sum || 0) <= delegation.max_amount;
+  const amount = approval.requested_amount != null
+    ? Number(approval.requested_amount)
+    : Number(invoice?.total_sum || 0);
+  return amount <= delegation.max_amount;
 }
 
 async function buildOverview(req: Request) {

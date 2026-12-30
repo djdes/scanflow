@@ -35,6 +35,7 @@ export type ThrottleDecision =
 export async function checkAndRecordSend(
   eventType: string,
   invoiceId: number | null,
+  ownerUserId: number | null = null,
 ): Promise<ThrottleDecision> {
   try {
     const db = getDb();
@@ -42,36 +43,38 @@ export async function checkAndRecordSend(
     const sent = await db.prepare(
       `SELECT COUNT(*) AS cnt FROM notification_sends
         WHERE created_at > (NOW() - INTERVAL ${WINDOW_MINUTES} MINUTE)
+          AND owner_user_id <=> ?
           AND event_type != ?`
-    ).get<{ cnt: number }>(MUTED_MARKER);
+    ).get<{ cnt: number }>(ownerUserId, MUTED_MARKER);
     const sentInWindow = Number(sent?.cnt ?? 0);
 
     if (sentInWindow < NOTIFY_HOURLY_CAP) {
       await db.prepare(
-        'INSERT INTO notification_sends (event_type, invoice_id) VALUES (?, ?)'
-      ).run(eventType, invoiceId);
+        'INSERT INTO notification_sends (event_type, invoice_id, owner_user_id) VALUES (?, ?, ?)'
+      ).run(eventType, invoiceId, ownerUserId);
       return { allow: true };
     }
 
-    // Over the cap. Announce once per window, then go quiet.
+    // Over the cap. Announce once per window per tenant, then go quiet.
     const marker = await db.prepare(
       `SELECT COUNT(*) AS cnt FROM notification_sends
-        WHERE event_type = ? AND created_at > (NOW() - INTERVAL ${WINDOW_MINUTES} MINUTE)`
-    ).get<{ cnt: number }>(MUTED_MARKER);
+        WHERE owner_user_id <=> ?
+          AND event_type = ? AND created_at > (NOW() - INTERVAL ${WINDOW_MINUTES} MINUTE)`
+    ).get<{ cnt: number }>(ownerUserId, MUTED_MARKER);
     const announce = Number(marker?.cnt ?? 0) === 0;
     if (announce) {
       await db.prepare(
-        'INSERT INTO notification_sends (event_type, invoice_id) VALUES (?, NULL)'
-      ).run(MUTED_MARKER, null);
+        'INSERT INTO notification_sends (event_type, invoice_id, owner_user_id) VALUES (?, NULL, ?)'
+      ).run(MUTED_MARKER, ownerUserId);
     }
 
     logger.error('Notification rate limit hit — muting for the rest of the window', {
-      eventType, invoiceId, sentInWindow, cap: NOTIFY_HOURLY_CAP,
+      eventType, invoiceId, ownerUserId, sentInWindow, cap: NOTIFY_HOURLY_CAP,
     });
     return { allow: false, announce, sentInWindow };
   } catch (err) {
     logger.error('Notification rate limit check failed — allowing the send', {
-      eventType, error: (err as Error).message,
+      eventType, ownerUserId, error: (err as Error).message,
     });
     return { allow: true };
   }

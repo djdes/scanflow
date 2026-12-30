@@ -265,6 +265,27 @@ export function readPromoEnvelopeSync(
   }
 }
 
+const PROMO_BUNDLE_MEMO_LIMIT = 8;
+const PROMO_SIG_TTL_MS = 5_000;
+interface PromoBundleMemoEntry {
+  filePath: string;
+  mtimeMs: number;
+  size: number;
+  sourceSignature: string;
+  checkedAtMs: number;
+  data: ScanflowPromoBundle;
+}
+const promoBundleMemo = new Map<string, PromoBundleMemoEntry>();
+
+function setPromoBundleMemo(key: string, entry: PromoBundleMemoEntry): void {
+  if (promoBundleMemo.size >= PROMO_BUNDLE_MEMO_LIMIT && !promoBundleMemo.has(key)) {
+    const oldest = promoBundleMemo.keys().next().value;
+    if (oldest !== undefined) promoBundleMemo.delete(oldest);
+  }
+  promoBundleMemo.delete(key);
+  promoBundleMemo.set(key, entry);
+}
+
 export function writePromoBundleAtomicSync(
   data: ScanflowPromoBundle,
   sourceSignature: string,
@@ -288,33 +309,93 @@ export function writePromoBundleAtomicSync(
     try { fs.unlinkSync(tmpPath); } catch {}
     throw err;
   }
+  promoBundleMemo.clear();
   return envelope;
 }
 
+function readOrBuildPromoBundleWithSig(
+  publicDir: string = path.resolve(process.cwd(), 'public'),
+  cacheDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { data: ScanflowPromoBundle; sourceSignature: string } {
+  const dir = cacheDir || resolvePromoCacheDir(env);
+  const filePath = resolvePromoBundlePath(dir);
+  const memoKey = `${dir}::${publicDir}`;
+  const isDefaultEnv = env === process.env;
+  const now = Date.now();
+  const ttlMs = process.env.VITEST ? 0 : PROMO_SIG_TTL_MS;
+
+  const cached = isDefaultEnv ? promoBundleMemo.get(memoKey) : undefined;
+  if (cached && cached.filePath === filePath) {
+    if (ttlMs > 0 && now - cached.checkedAtMs < ttlMs) {
+      return { data: cached.data, sourceSignature: cached.sourceSignature };
+    }
+    try {
+      const st = fs.statSync(filePath);
+      if (st.mtimeMs === cached.mtimeMs && st.size === cached.size) {
+        if (env.PROMO_CACHE_LOCKED === '1') {
+          cached.checkedAtMs = now;
+          return { data: cached.data, sourceSignature: cached.sourceSignature };
+        }
+        const currentSig = computePromoSourceSignature(publicDir, env);
+        if (currentSig === cached.sourceSignature) {
+          cached.checkedAtMs = now;
+          return { data: cached.data, sourceSignature: cached.sourceSignature };
+        }
+      }
+    } catch {
+      // Bundle file removed/replaced — fall through to rebuild.
+    }
+  }
+
+  const existing = readPromoEnvelopeSync(dir);
+  const cacheEntry = (data: ScanflowPromoBundle, sig: string) => {
+    if (!isDefaultEnv) return;
+    try {
+      const st = fs.statSync(filePath);
+      setPromoBundleMemo(memoKey, {
+        filePath,
+        mtimeMs: st.mtimeMs,
+        size: st.size,
+        sourceSignature: sig,
+        checkedAtMs: now,
+        data,
+      });
+    } catch {
+      // Read-only sandbox where bundle wasn't written to disk.
+    }
+  };
+
+  if (existing && env.PROMO_CACHE_LOCKED === '1') {
+    cacheEntry(existing.data, existing.sourceSignature);
+    return { data: existing.data, sourceSignature: existing.sourceSignature };
+  }
+  const currentSig = computePromoSourceSignature(publicDir, env);
+  if (existing && existing.sourceSignature === currentSig) {
+    cacheEntry(existing.data, currentSig);
+    return { data: existing.data, sourceSignature: currentSig };
+  }
+  const fresh = buildPromoBundleFromDiskSources(publicDir, env);
+  try {
+    writePromoBundleAtomicSync(fresh, currentSig, dir);
+  } catch {
+    // Если диск только для чтения в песочнице — безопасно отдаём свежую сборку
+  }
+  cacheEntry(fresh, currentSig);
+  return { data: fresh, sourceSignature: currentSig };
+}
+
 /**
- * Читает прогретый JSON-снапшот промо-страниц с диска (0 обращений к БД, 0 удержания HTML в RAM процесса).
- * Автоматически пересобирает снапшот атомарно через tmp + rename, если изменились исходные шаблоны/статьи/env.
+ * Читает прогретый JSON-снапшот промо-страниц с диска (0 обращений к БД).
+ * Кэширует разобранный снапшот в памяти с коротким TTL/mtime-проверкой,
+ * чтобы не блокировать event loop синхронным JSON.parse и statSync на каждом запросе.
  */
 export function readOrBuildPromoBundle(
   publicDir: string = path.resolve(process.cwd(), 'public'),
   cacheDir?: string,
   env: NodeJS.ProcessEnv = process.env
 ): ScanflowPromoBundle {
-  const existing = readPromoEnvelopeSync(cacheDir);
-  if (existing && env.PROMO_CACHE_LOCKED === '1') {
-    return existing.data;
-  }
-  const currentSig = computePromoSourceSignature(publicDir, env);
-  if (existing && existing.sourceSignature === currentSig) {
-    return existing.data;
-  }
-  const fresh = buildPromoBundleFromDiskSources(publicDir, env);
-  try {
-    writePromoBundleAtomicSync(fresh, currentSig, cacheDir);
-  } catch {
-    // Если диск только для чтения в песочнице — безопасно отдаём свежую сборку
-  }
-  return fresh;
+  return readOrBuildPromoBundleWithSig(publicDir, cacheDir, env).data;
 }
 
 export function refreshPromoBundle(
@@ -338,6 +419,7 @@ const localizedPageCache = new Map<string, string>();
 
 export function clearLocalizedPageCache(): void {
   localizedPageCache.clear();
+  promoBundleMemo.clear();
 }
 
 function setLocalizedCache(key: string, value: string): void {
@@ -382,11 +464,10 @@ export function renderLocalizedPublicPage(
   env: NodeJS.ProcessEnv = process.env,
 ): { html: string; canonicalUrl: string; basePath: string } | null {
   const dir = cacheDir || resolvePromoCacheDir(env);
-  const bundle = readOrBuildPromoBundle(publicDir, dir, env);
+  const { data: bundle, sourceSignature: sig } = readOrBuildPromoBundleWithSig(publicDir, dir, env);
   const resolved = resolvePageInputs(bundle, spec);
   if (!resolved) return null;
 
-  const sig = computePromoSourceSignature(publicDir, env);
   const ovStamp = localeOverridesStamp(locale, dir);
   const hidStamp = hiddenLocalesStamp(dir);
   const cacheKey = `${dir}::${sig}::${spec.kind}::${'slug' in spec ? spec.slug : ''}::${locale}::${ovStamp}::${hidStamp}`;

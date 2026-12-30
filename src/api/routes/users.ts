@@ -12,6 +12,10 @@ const router = Router();
 const VALID_ROLES = new Set(['admin', 'user']);
 const VALID_TARIFFS = new Set(['beta', 'start', 'pro', 'business', 'unlimited']);
 
+function isCallerSuperadmin(req: Request): boolean {
+  return Boolean(req.user?.is_superadmin);
+}
+
 // GET /api/users — list all registered users with management metadata (admin only).
 router.get('/', requireAdmin, async (_req: Request, res: Response) => {
   const users = await userRepo.listAll();
@@ -32,6 +36,10 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
   const rawCompany = typeof body.company_name === 'string' ? body.company_name.trim() : '';
   const rawPassword = typeof body.password === 'string' ? body.password : '';
   const isSuperadmin = Boolean(body.is_superadmin);
+  if (isSuperadmin && !isCallerSuperadmin(req)) {
+    res.status(403).json({ error: 'Назначать права суперадмина может только суперадмин' });
+    return;
+  }
   const role = isSuperadmin ? 'admin' : (typeof body.role === 'string' && VALID_ROLES.has(body.role) ? body.role : 'user');
   const tariffPlan = typeof body.tariff_plan === 'string' && VALID_TARIFFS.has(body.tariff_plan) ? body.tariff_plan : 'beta';
   const tariffLimit = body.tariff_limit === null || body.tariff_limit === '' || body.tariff_limit === undefined
@@ -111,6 +119,11 @@ router.patch('/:id', requireAdmin, async (req: Request, res: Response) => {
     return;
   }
 
+  if (target.is_superadmin && !isCallerSuperadmin(req)) {
+    res.status(403).json({ error: 'Редактировать аккаунт суперадмина может только суперадмин' });
+    return;
+  }
+
   const body = (req.body ?? {}) as Record<string, unknown>;
   const updates: UpdateUserFields = {};
 
@@ -160,6 +173,10 @@ router.patch('/:id', requireAdmin, async (req: Request, res: Response) => {
 
   if (body.is_superadmin !== undefined) {
     const nextSuper = Boolean(body.is_superadmin);
+    if (nextSuper !== Boolean(target.is_superadmin) && !isCallerSuperadmin(req)) {
+      res.status(403).json({ error: 'Управлять правами суперадмина может только суперадмин' });
+      return;
+    }
     if (!nextSuper && target.is_superadmin) {
       const superCount = await userRepo.countSuperadmins();
       if (superCount <= 1) {
@@ -287,6 +304,11 @@ router.post('/:id/impersonate', requireAdmin, async (req: Request, res: Response
     return;
   }
 
+  if (target.is_superadmin && !isCallerSuperadmin(req)) {
+    res.status(403).json({ error: 'Войти в аккаунт суперадмина может только суперадмин' });
+    return;
+  }
+
   let apiKey = target.api_key;
   if (!apiKey) {
     apiKey = generateApiKey();
@@ -328,6 +350,11 @@ router.post('/:id/regenerate-key', requireAdmin, async (req: Request, res: Respo
     return;
   }
 
+  if (target.is_superadmin && !isCallerSuperadmin(req)) {
+    res.status(403).json({ error: 'Сменить ключ суперадмина может только суперадмин' });
+    return;
+  }
+
   const newKey = generateApiKey();
   await userRepo.updateApiKey(id, newKey);
   logger.info('Admin regenerated user API key', { adminId: req.user?.id, targetUserId: id });
@@ -353,6 +380,16 @@ router.patch('/:id/role', requireAdmin, async (req: Request, res: Response) => {
   const target = await userRepo.findById(id);
   if (!target) {
     res.status(404).json({ error: 'Пользователь не найден' });
+    return;
+  }
+
+  if (target.is_superadmin && !isCallerSuperadmin(req)) {
+    res.status(403).json({ error: 'Изменять роль суперадмина может только суперадмин' });
+    return;
+  }
+
+  if (target.is_superadmin && role !== 'admin') {
+    res.status(400).json({ error: 'Суперадмин всегда имеет роль администратора' });
     return;
   }
 

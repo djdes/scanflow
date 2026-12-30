@@ -2788,7 +2788,7 @@ const Invoices = {
         const kind = photo.kind || this._fileKind(photo.filename);
         if (kind === 'xml') return this._xmlDocBlock(photo);
         if (kind === 'pdf') return this._pdfDocBlock(photo, i);
-        const safeUrl = encodeURI(String(photo.url || ''));
+        const safeUrl = this._safePhotoPath(photo.url);
         const safeName = App.esc(photo.filename);
         const deg = this._getPhotoRotation(id, i);
         if (photo.exists === false) {
@@ -2844,8 +2844,17 @@ const Invoices = {
     return n.endsWith('.pdf') ? 'pdf' : 'image';
   },
 
+  _safePhotoPath(rawUrl) {
+    const url = String(rawUrl || '');
+    if (!url.startsWith('/api/invoices/')) return '';
+    // Preserve already percent-encoded segments from encodeURIComponent(filename)
+    // while encoding any raw unsafe chars (spaces, quotes, angle brackets).
+    return url.replace(/[^a-zA-Z0-9\-._~:/?#[\]@!$&()*+,;=%]/g, c => encodeURIComponent(c));
+  },
+
   _fileUrl(photo) {
-    return `${encodeURI(String(photo.url || ''))}?key=${encodeURIComponent(App.apiKey)}`;
+    const safePath = this._safePhotoPath(photo && photo.url);
+    return safePath ? `${safePath}?key=${encodeURIComponent(App.apiKey)}` : '';
   },
 
   // Что за документ — из разбора XML (invoices.raw_text: JSON с document,

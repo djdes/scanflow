@@ -585,20 +585,35 @@ export const invoiceRepo = {
    * войти в накладную, которую потом склеили с третьей. Лимит шагов — защита
    * от петли, если данные окажутся кривыми: лучше вернуть null, чем повесить
    * запрос в бесконечном цикле.
+   *
+   * Если передан `ownerUserId` (в HTTP-контексте), возвращаем приёмник только
+   * если он существует и принадлежит этой компании — иначе null (изоляция).
    */
-  async resolveMergeTarget(sourceId: number, maxHops = 5): Promise<number | null> {
+  async resolveMergeTarget(
+    sourceId: number,
+    ownerUserId?: number | null,
+    maxHops = 5,
+  ): Promise<number | null> {
     let current = sourceId;
     for (let hop = 0; hop < maxHops; hop++) {
       const row = await getDb()
         .prepare('SELECT target_id FROM invoice_merges WHERE source_id = ?')
         .get<{ target_id: number }>(current);
-      if (!row) return hop === 0 ? null : current;
+      if (!row) {
+        if (hop === 0) return null;
+        break;
+      }
       current = row.target_id;
-      // Приёмник существует — дальше идти незачем.
+      // Приёмник существует — проверяем владельца (если задан) и возвращаем.
       const exists = await getDb()
-        .prepare('SELECT id FROM invoices WHERE id = ?')
-        .get<{ id: number }>(current);
-      if (exists) return current;
+        .prepare('SELECT id, owner_user_id FROM invoices WHERE id = ?')
+        .get<{ id: number; owner_user_id: number | null }>(current);
+      if (exists) {
+        if (ownerUserId !== undefined && exists.owner_user_id !== ownerUserId) {
+          return null;
+        }
+        return current;
+      }
     }
     return null;
   },
@@ -1647,12 +1662,16 @@ export const invoiceRepo = {
    * checked. The reconciler applies supplier matching per-signal instead.
    */
   async findSiblingPagesNearUpload(
-    excludeId: number, referenceCreatedAt: string, windowMinutes: number = 30,
+    excludeId: number,
+    referenceCreatedAt: string,
+    ownerUserId: number | null,
+    windowMinutes: number = 30,
   ): Promise<Array<{
     id: number; invoice_number: string | null; invoice_date: string | null; supplier: string | null;
     total_sum: number | null; created_at: string;
     items_sum: number; items_count: number; min_row: number | null; max_row: number | null;
   }>> {
+    const safeWindow = Math.max(1, Math.min(24 * 60, Math.trunc(windowMinutes) || 30));
     const rows = await getDb().prepare(
       `SELECT i.id, i.invoice_number, i.invoice_date, i.supplier, i.total_sum, i.created_at,
               (SELECT COALESCE(SUM(total), 0) FROM invoice_items WHERE invoice_id = i.id) AS items_sum,
@@ -1662,15 +1681,16 @@ export const invoiceRepo = {
          FROM invoices i
         WHERE i.supplier IS NOT NULL AND i.supplier != ''
           AND i.id != ?
+          AND i.owner_user_id <=> ?
           AND i.duplicate_of IS NULL
           AND i.status = 'processed'
-          AND ABS(TIMESTAMPDIFF(MINUTE, i.created_at, ?)) <= ${windowMinutes}
+          AND ABS(TIMESTAMPDIFF(MINUTE, i.created_at, ?)) <= ?
         ORDER BY ABS(TIMESTAMPDIFF(SECOND, i.created_at, ?)) ASC`
     ).all<{
       id: number; invoice_number: string | null; invoice_date: string | null; supplier: string | null;
       total_sum: number | null; created_at: string; items_sum: number; items_count: number;
       min_row: number | null; max_row: number | null;
-    }>(excludeId, referenceCreatedAt, referenceCreatedAt);
+    }>(excludeId, ownerUserId, referenceCreatedAt, safeWindow, referenceCreatedAt);
     return rows
       .map(r => ({
         ...r,

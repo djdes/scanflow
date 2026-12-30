@@ -31,6 +31,7 @@ import { logger } from '../utils/logger';
 import { apiKeyAuth, requireAdmin } from './middleware/auth';
 import { apiRequestLog } from './middleware/requestLog';
 import { terminalErrorHandler } from './middleware/errorHandler';
+import { isInternalCall } from '../utils/internalCall';
 import invoicesRouter, { setMapper as setInvoicesMapper, setFileWatcher as setInvoicesFileWatcher } from './routes/invoices';
 import mappingsRouter, { setMapper } from './routes/mappings';
 import uploadRouter, { setFileWatcher } from './routes/upload';
@@ -163,11 +164,14 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
 
   // Global rate limit — catches runaway clients and DoS attempts.
   // 300 req/min/IP is generous for legit use, hard wall for abuse.
+  // Internal loopback calls (bulkSend, autoSendSber, approval execution) carry
+  // the per-process secret and must not self-throttle at item #301.
   const globalLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 300,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: (req) => isInternalCall(req.headers),
     message: { error: 'Слишком много попыток входа. Попробуйте через несколько минут' },
   });
   app.use(globalLimiter);
@@ -384,12 +388,25 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
   // в localStorage инлайн-скриптом и редиректит в кабинет. Сам token из URL
   // не остаётся в browser history (replace() вместо assign()).
   // Slug-валидация: 32 hex символа — отсекает мусор/SQL до touch'а БД.
+  const escapeHtml = (value: string): string => value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+  const safeScriptString = (value: string): string => JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
   app.get('/magic/:token', async (req, res) => {
     const token = req.params.token;
     const cookieLoc = parseCookie(req.headers.cookie, SITE_LOCALE_COOKIE);
     let loc: Locale = isLocale(cookieLoc) ? cookieLoc : DEFAULT_LOCALE;
     if (!/^[a-f0-9]{32}$/.test(token)) {
-      res.status(404).type('html').send(`<h1>${serverT(loc, 'magic.invalidHeading')}</h1><p>${serverT(loc, 'magic.invalidText')}</p>`);
+      res.status(404).type('html').send(`<h1>${escapeHtml(serverT(loc, 'magic.invalidHeading'))}</h1><p>${escapeHtml(serverT(loc, 'magic.invalidText'))}</p>`);
       return;
     }
     let user;
@@ -397,25 +414,26 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
       user = await userRepo.findByMagicToken(token);
     } catch (e) {
       logger.error('magic-link lookup failed', { error: (e as Error).message });
-      res.status(500).type('html').send(`<h1>${serverT(loc, 'magic.internalError')}</h1>`);
+      res.status(500).type('html').send(`<h1>${escapeHtml(serverT(loc, 'magic.internalError'))}</h1>`);
       return;
     }
     if (!user) {
-      res.status(404).type('html').send(`<h1>${serverT(loc, 'magic.invalidHeading')}</h1><p>${serverT(loc, 'magic.expiredText')}</p>`);
+      res.status(404).type('html').send(`<h1>${escapeHtml(serverT(loc, 'magic.invalidHeading'))}</h1><p>${escapeHtml(serverT(loc, 'magic.expiredText'))}</p>`);
       return;
     }
     if (user.locale && isLocale(user.locale)) loc = user.locale;
-    const title = serverT(loc, 'magic.title');
-    const opening = serverT(loc, 'magic.opening');
-    const usedText = serverT(loc, 'magic.usedText').replace(/</g, '&lt;').replace(/'/g, "\\'");
+    const title = escapeHtml(serverT(loc, 'magic.title'));
+    const opening = escapeHtml(serverT(loc, 'magic.opening'));
+    const usedTextJson = safeScriptString(serverT(loc, 'magic.usedText'));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.type('html').send(`<!DOCTYPE html>
-<html lang="${loc}"><head><meta charset="utf-8"><title>${title}</title>
+<html lang="${escapeHtml(loc)}"><head><meta charset="utf-8"><title>${title}</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fafafa;color:#171717;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}p{font-size:14px;color:#737373}@media (prefers-color-scheme:dark){body{background:#000;color:#ededed}p{color:#a1a1a1}}</style>
 </head><body><p>${opening}</p>
 <script>
   (async () => {
+    const usedText = ${usedTextJson};
     try {
       const response = await fetch('/magic/${token}/consume', {
         method: 'POST',
@@ -428,7 +446,9 @@ export function createServer(fileWatcher: FileWatcher, mapper: NomenclatureMappe
       localStorage.setItem('adminRole', session.role);
       location.replace('/app.html#/onboarding');
     } catch (e) {
-      document.body.innerHTML = '<p>${usedText}</p>';
+      const p = document.createElement('p');
+      p.textContent = usedText;
+      document.body.replaceChildren(p);
     }
   })();
 </script>

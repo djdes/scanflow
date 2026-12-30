@@ -106,8 +106,8 @@ export async function emit(
 
     // Circuit breaker. Checked after the config gates (a disabled event must not
     // burn quota) and before either channel, so it covers Telegram AND email.
-    // Bounds the blast radius of ANY future loop that emits in a hot path.
-    const throttle = await checkAndRecordSend(eventType, payload.invoice_id);
+    // Per-tenant (userId) so one company's error storm cannot mute others.
+    const throttle = await checkAndRecordSend(eventType, payload.invoice_id, userId);
     if (!throttle.allow) {
       if (throttle.announce) await announceMuted(userId, throttle.sentInWindow);
       return;
@@ -153,14 +153,13 @@ export async function emit(
 async function announceMuted(userId: number, sentInWindow: number): Promise<void> {
   const mutedTg = await userRepo.getTelegramConfig(userId);
   if (mutedTg?.chat_id && mutedTg?.bot_token) {
-    await sendMessage(
-      mutedTg.bot_token,
-      mutedTg.chat_id,
-      `🔇 Уведомления приглушены на час.\n\n`
+    const text = `🔇 Уведомления приглушены на час.\n\n`
       + `За последний час их набралось ${sentInWindow} (лимит ${NOTIFY_HOURLY_CAP}) — `
       + `это похоже на сбой, а не на обычную работу. Загляните в логи.\n\n`
-      + `Накладные продолжают обрабатываться как обычно — молчит только рассылка.`,
-    ).catch(() => {});
+      + `Накладные продолжают обрабатываться как обычно — молчит только рассылка.`;
+    for (const chatId of parseValidChatIds(mutedTg.chat_id)) {
+      await sendMessage(mutedTg.bot_token, chatId, text).catch(() => {});
+    }
   }
 }
 
@@ -211,7 +210,7 @@ async function sendBatchSummary(userId: number, snapshot: BatchSnapshot): Promis
   summary.invoices = alive;
 
   // Сводка — одна отправка для лимита, как одно обычное уведомление.
-  const throttle = await checkAndRecordSend('batch_summary', null);
+  const throttle = await checkAndRecordSend('batch_summary', null, userId);
   if (!throttle.allow) {
     if (throttle.announce) await announceMuted(userId, throttle.sentInWindow);
     return;
@@ -328,7 +327,15 @@ export async function notifySupplierExtractError(
       ``,
       `Причина: ${errorMessage || 'без описания'}`,
     ].join('\n');
-    await sendMessage(tg.bot_token, tg.chat_id, text);
+    for (const chatId of parseValidChatIds(tg.chat_id)) {
+      try {
+        await sendMessage(tg.bot_token, chatId, text);
+      } catch (err) {
+        logger.error('notifySupplierExtractError: telegram send failed', {
+          userId, chatId, error: (err as Error).message,
+        });
+      }
+    }
   } catch (err) {
     logger.error('notifySupplierExtractError failed', { error: (err as Error).message });
   }

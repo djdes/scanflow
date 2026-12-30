@@ -163,7 +163,10 @@ export async function getValidAccessToken(ownerUserId: number, opts: { force?: b
   const row = await sberTokenRepo.get(ownerUserId);
   if (!row) throw new SberAuthError('not_connected', 'Сбербанк не подключён');
   const expiresAt = parseDbUtc(row.expires_at)?.getTime() ?? 0;
-  if (!opts.force && expiresAt > Date.now() + 5 * 60 * 1000) return row.access_token;
+  if (!opts.force && row.access_token && expiresAt > Date.now() + 5 * 60 * 1000) return row.access_token;
+  if (!row.refresh_token) {
+    throw new SberAuthError('invalid_grant', 'Токен Сбербанка недоступен — переподключите Сбербанк на странице «Сбербанк»');
+  }
 
   const existing = inflightRefresh.get(ownerUserId);
   if (existing) return existing;

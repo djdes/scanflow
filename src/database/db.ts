@@ -1,7 +1,15 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import mysql, { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { config } from '../config';
 import { logger } from '../utils/logger';
 import { runMigrations } from './migrations';
+
+interface TxnContext {
+  conn: PoolConnection;
+  active: boolean;
+}
+
+const txnStorage = new AsyncLocalStorage<TxnContext>();
 
 let pool: Pool | null = null;
 let initPromise: Promise<void> | null = null;
@@ -19,7 +27,7 @@ function buildPool(): Pool {
     charset: 'utf8mb4',
     dateStrings: true,
     timezone: 'Z',
-    multipleStatements: true,
+    multipleStatements: false,
     namedPlaceholders: true,
     decimalNumbers: true,
     supportBigNumbers: true,
@@ -155,26 +163,54 @@ function adapterFor(executor: Pool | PoolConnection): DbAdapter {
       };
     },
     async exec(sql: string): Promise<void> {
-      // mysql2 query() supports multi-statement DDL when pool has
-      // multipleStatements: true. exec() is for migrations; never user input.
-      await executor.query(sql);
+      // exec() is for migrations/DDL; never user input. The runtime pool runs
+      // with multipleStatements: false, so multi-statement scripts use a
+      // dedicated short-lived connection instead of loosening the shared pool.
+      const trimmed = sql.trim().replace(/;+$/, '');
+      if (!trimmed.includes(';')) {
+        await executor.query(sql);
+        return;
+      }
+      const conn = await mysql.createConnection({
+        host: config.dbHost,
+        port: config.dbPort,
+        user: config.dbUser,
+        password: config.dbPassword,
+        database: config.dbName,
+        charset: 'utf8mb4',
+        dateStrings: true,
+        timezone: 'Z',
+        multipleStatements: true,
+      });
+      try {
+        await conn.query(sql);
+      } finally {
+        await conn.end();
+      }
     },
     async transaction<T>(fn: (txn: DbAdapter) => Promise<T>): Promise<T> {
-      // If we are already on a single connection, just run in nested mode.
-      // Top-level call grabs a fresh connection.
+      // Reuse the active AsyncLocalStorage transaction connection (or an
+      // explicit PoolConnection executor) so nested repository calls using
+      // getDb() share the same transaction and can never starve/deadlock the pool.
+      const active = txnStorage.getStore();
+      if (active?.active) {
+        return fn(adapterFor(active.conn));
+      }
       if ('beginTransaction' in executor) {
         return fn(adapterFor(executor as PoolConnection));
       }
       const conn = await (executor as Pool).getConnection();
+      const ctx: TxnContext = { conn, active: true };
       try {
         await conn.beginTransaction();
-        const result = await fn(adapterFor(conn));
+        const result = await txnStorage.run(ctx, () => fn(adapterFor(conn)));
         await conn.commit();
         return result;
       } catch (err) {
         try { await conn.rollback(); } catch { /* ignore rollback errors */ }
         throw err;
       } finally {
+        ctx.active = false;
         conn.release();
       }
     },
@@ -183,10 +219,13 @@ function adapterFor(executor: Pool | PoolConnection): DbAdapter {
 
 /**
  * Public DB handle. All repository code goes through this.
+ * When called inside `getDb().transaction(...)`, automatically binds to the
+ * active transaction connection via AsyncLocalStorage.
  * NOTE: every prepare(...).get/all/run returns a Promise — callers MUST await.
  */
 export function getDb(): DbAdapter {
-  return adapterFor(getPool());
+  const active = txnStorage.getStore();
+  return adapterFor(active?.active ? active.conn : getPool());
 }
 
 // Test-only escape hatch: replace the underlying pool. Keeps the same

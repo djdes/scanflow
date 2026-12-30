@@ -11,6 +11,7 @@ import { inboundChannelRepo } from '../../database/repositories/inboundChannelRe
 import { userRepo } from '../../database/repositories/userRepo';
 import { isXmlFileName, isXmlMimeType } from '../../xml';
 import { enqueueRecognitionFile } from '../../services/recognitionQueue';
+import { parseValidChatIds } from '../../notifications/telegram/chatIds';
 
 export const inboundPublicRouter = Router();
 export const inboundConfigRouter = Router();
@@ -103,6 +104,7 @@ inboundConfigRouter.post('/telegram/enable', async (req: Request, res: Response)
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url: webhookUrl, secret_token: secret, allowed_updates: ['message'] }),
+    signal: AbortSignal.timeout(15_000),
   });
   const result = await response.json().catch(() => ({})) as { ok?: boolean; description?: string };
   if (!response.ok || !result.ok) return res.status(502).json({ error: result.description || `Telegram HTTP ${response.status}` });
@@ -114,7 +116,10 @@ inboundConfigRouter.post('/telegram/disable', async (req: Request, res: Response
   const userId = req.user!.id;
   const telegram = await userRepo.getTelegramConfig(userId);
   if (telegram?.bot_token) {
-    await fetch(`https://api.telegram.org/bot${telegram.bot_token}/deleteWebhook`, { method: 'POST' }).catch(() => null);
+    await fetch(`https://api.telegram.org/bot${telegram.bot_token}/deleteWebhook`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => null);
   }
   await inboundChannelRepo.setTelegram(userId, false, null);
   res.json({ success: true });
@@ -183,7 +188,8 @@ inboundPublicRouter.post('/telegram/:userId', async (req: Request, res: Response
     const telegram = await userRepo.getTelegramConfig(userId);
     if (!telegram?.bot_token || !telegram.chat_id) return;
     const message = req.body?.message;
-    if (!message || String(message.chat?.id) !== String(telegram.chat_id)) return;
+    const allowedChats = parseValidChatIds(telegram.chat_id);
+    if (!message || !allowedChats.includes(String(message.chat?.id ?? ''))) return;
     let fileId: string | null = null;
     let fileName = 'telegram.jpg';
     let mimeType = 'image/jpeg';
@@ -197,10 +203,14 @@ inboundPublicRouter.post('/telegram/:userId', async (req: Request, res: Response
       mimeType = message.document.mime_type || mimeType;
     }
     if (!fileId) return;
-    const infoResponse = await fetch(`https://api.telegram.org/bot${telegram.bot_token}/getFile?file_id=${encodeURIComponent(fileId)}`);
+    const infoResponse = await fetch(`https://api.telegram.org/bot${telegram.bot_token}/getFile?file_id=${encodeURIComponent(fileId)}`, {
+      signal: AbortSignal.timeout(15_000),
+    });
     const info = await infoResponse.json() as { ok?: boolean; result?: { file_path?: string } };
     if (!info.ok || !info.result?.file_path) throw new Error('Telegram getFile failed');
-    const fileResponse = await fetch(`https://api.telegram.org/file/bot${telegram.bot_token}/${info.result.file_path}`);
+    const fileResponse = await fetch(`https://api.telegram.org/file/bot${telegram.bot_token}/${info.result.file_path}`, {
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!fileResponse.ok) throw new Error(`Telegram download HTTP ${fileResponse.status}`);
     const buffer = Buffer.from(await fileResponse.arrayBuffer());
     await queueBuffer(buffer, fileName, 'telegram', userId, mimeType);

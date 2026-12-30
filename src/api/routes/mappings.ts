@@ -78,7 +78,11 @@ router.post('/', async (req: Request, res: Response) => {
 
 // PUT /api/mappings/:id — update mapping
 router.put('/:id', async (req: Request, res: Response) => {
-  const id = parseInt(req.params.id as string);
+  const id = parseInt(req.params.id as string, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Некорректный идентификатор' });
+    return;
+  }
   const existing = await mappingRepo.getById(id, ownerOf(req));
 
   if (!existing) {
@@ -97,7 +101,11 @@ router.put('/:id', async (req: Request, res: Response) => {
 
 // DELETE /api/mappings/:id
 router.delete('/:id', async (req: Request, res: Response) => {
-  const id = parseInt(req.params.id as string);
+  const id = parseInt(req.params.id as string, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Некорректный идентификатор' });
+    return;
+  }
   const existing = await mappingRepo.getById(id, ownerOf(req));
 
   if (!existing) {
@@ -113,6 +121,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
 // POST /api/mappings/:id/confirm — подтвердить правило (важнее выбора ИИ, пакет v2).
 router.post('/:id/confirm', async (req: Request, res: Response) => {
   const id = parseInt(req.params.id as string, 10);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Некорректный идентификатор' });
   const existing = await mappingRepo.getById(id, ownerOf(req));
   if (!existing || !existing.onec_guid) return res.status(404).json({ error: 'Сопоставление не найдено' });
   await mappingRepo.confirm(existing.scanned_name, existing.onec_guid, existing.mapped_name_1c, ownerOf(req), req.user?.id ?? null);
@@ -127,7 +136,12 @@ router.get('/rejections/list', async (req: Request, res: Response) => {
 
 // DELETE /api/mappings/rejections/:id — снять отклонение.
 router.delete('/rejections/:id', async (req: Request, res: Response) => {
-  await rejectionRepo.remove(ownerOf(req), parseInt(req.params.id as string, 10));
+  const id = parseInt(req.params.id as string, 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Некорректный идентификатор' });
+    return;
+  }
+  await rejectionRepo.remove(ownerOf(req), id);
   if (mapper) mapper.invalidateCache(ownerOf(req));
   res.json({ success: true });
 });
