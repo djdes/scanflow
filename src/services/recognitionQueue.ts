@@ -116,7 +116,7 @@ export async function runRecognitionQueuePass(target: RecognitionWorker): Promis
     try {
       let inv = invoiceId ? await invoiceRepo.getById(invoiceId) : await invoiceRepo.findByFileHash(job.file_hash, job.owner_user_id);
       if (!inv && invoiceId) {
-        const targetId = await invoiceRepo.resolveMergeTarget(invoiceId);
+        const targetId = await invoiceRepo.resolveMergeTarget(invoiceId, job.owner_user_id);
         if (targetId) { inv = await invoiceRepo.getById(targetId); invoiceId = targetId; }
       }
       if (inv && inv.owner_user_id !== job.owner_user_id) throw new Error('Владелец задания не совпадает с владельцем накладной');
@@ -142,7 +142,7 @@ export async function runRecognitionQueuePass(target: RecognitionWorker): Promis
       }
       inv = await invoiceRepo.getById(invoiceId);
       if (!inv) {
-        const merged = await invoiceRepo.resolveMergeTarget(invoiceId);
+        const merged = await invoiceRepo.resolveMergeTarget(invoiceId, job.owner_user_id);
         if (merged) invoiceId = merged;
         else throw new Error('Результат распознавания не найден — задание сохранено для проверки');
       } else if (inv.status === 'ocr_processing' && await hasActiveDispatcherTask(inv.id, 15)) {

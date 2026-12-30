@@ -234,9 +234,18 @@ router.get('/photo/:invoiceId', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'photo file missing' });
   }
   res.setHeader('Cache-Control', 'no-store');
+  const pipeFile = (filePath: string) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', (err) => {
+      logger.warn('dispatcher photo: stream read failed', { invoiceId: id, pageIndex, error: err.message });
+      if (!res.headersSent) res.status(404).json({ error: 'photo file missing' });
+      else res.destroy(err);
+    });
+    stream.pipe(res);
+  };
   if (path.extname(targetPath).toLowerCase() === '.pdf') {
     res.setHeader('Content-Type', 'application/pdf');
-    fs.createReadStream(targetPath).pipe(res);
+    pipeFile(targetPath);
     return;
   }
   // Serve a pre-OCR-enhanced image (contrast/sharpen — see imagePreprocess.ts),
@@ -256,7 +265,7 @@ router.get('/photo/:invoiceId', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'photo file missing' });
     }
     res.setHeader('Content-Type', contentTypeFor(targetPath));
-    fs.createReadStream(targetPath).pipe(res);
+    pipeFile(targetPath);
   }
 });
 
@@ -299,7 +308,13 @@ router.get('/photo-job/:jobId', async (req: Request, res: Response) => {
   }
   res.setHeader('Content-Type', job.content_type || contentTypeFor(job.file_path));
   res.setHeader('Cache-Control', 'no-store');
-  fs.createReadStream(job.file_path).pipe(res);
+  const stream = fs.createReadStream(job.file_path);
+  stream.on('error', (err) => {
+    logger.warn('dispatcher photo-job: stream read failed', { jobId: id, error: err.message });
+    if (!res.headersSent) res.status(404).json({ error: 'document file missing' });
+    else res.destroy(err);
+  });
+  stream.pipe(res);
 });
 
 // POST /api/dispatcher/supplier-result/:jobId — store extracted requisites.
@@ -435,7 +450,7 @@ async function reconcileMultiPageSiblings(currentId: number): Promise<number | n
   const cNormNum = normalizeInvoiceNumber(current.invoice_number);
 
   const candidates = await invoiceRepo.findSiblingPagesNearUpload(
-    currentId, current.created_at, 30,
+    currentId, current.created_at, current.owner_user_id ?? null, 30,
   );
   for (const y of candidates) {
     const grand = Math.max(current.total_sum ?? 0, y.total_sum ?? 0);

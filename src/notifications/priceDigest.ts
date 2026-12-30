@@ -174,7 +174,7 @@ export async function notifyWeeklyPriceRises(ownerUserId: number | null, window?
       return false;
     }
     claimed = { key };
-    const throttle = await checkAndRecordSend('price_digest', null);
+    const throttle = await checkAndRecordSend('price_digest', null, ownerUserId);
     if (!throttle.allow) {
       // Ничего не отправлялось — неделю освобождаем, повторит следующий запуск.
       await releaseDigest(ownerUserId, PRICE_DIGEST_KIND, key);

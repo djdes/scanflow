@@ -356,5 +356,93 @@ describe('Superadmin account, impersonation, access and tariffs', () => {
       `/api/invoices/897/review?key=${encodeURIComponent(impRes.body.data.apiKey)}`,
     );
     expect(nonWhitelistedQueryKeyRes.status).toBe(401);
+
+    // ?api_key= must NOT bypass QUERY_KEY_WHITELIST on arbitrary endpoints
+    const apiKeyBypassReview = await request(app).get(
+      `/api/invoices/897/review?api_key=${encodeURIComponent(impRes.body.data.apiKey)}`,
+    );
+    expect(apiKeyBypassReview.status).toBe(401);
+
+    const apiKeyBypassBilling = await request(app).get(
+      `/api/billing?api_key=${encodeURIComponent(impRes.body.data.apiKey)}`,
+    );
+    expect(apiKeyBypassBilling.status).toBe(401);
+  });
+
+  it('prevents a regular admin from escalating to or modifying/impersonating a superadmin, and prevents role desync', async () => {
+    const superId = await userRepo.create({
+      username: 'rootadmin',
+      email: 'admin@scanflow.ru',
+      password_hash: hashPassword('superpass'),
+      api_key: 'super-key',
+      role: 'admin',
+      is_superadmin: true,
+    });
+    const adminId = await userRepo.create({
+      username: 'regular_admin',
+      email: 'adm@company.ru',
+      password_hash: hashPassword('adminpass'),
+      api_key: 'regular-admin-key',
+      role: 'admin',
+      is_superadmin: false,
+    });
+
+    // Cannot create a superadmin
+    const createSuper = await request(app)
+      .post('/api/users')
+      .set('x-api-key', 'regular-admin-key')
+      .send({ username: 'evil_super', is_superadmin: true });
+    expect(createSuper.status).toBe(403);
+
+    // Cannot self-promote to superadmin
+    const selfPromote = await request(app)
+      .patch(`/api/users/${adminId}`)
+      .set('x-api-key', 'regular-admin-key')
+      .send({ is_superadmin: true });
+    expect(selfPromote.status).toBe(403);
+
+    // Cannot edit, impersonate, rotate key, or change role of a superadmin
+    const editSuper = await request(app)
+      .patch(`/api/users/${superId}`)
+      .set('x-api-key', 'regular-admin-key')
+      .send({ password: 'hackedpassword' });
+    expect(editSuper.status).toBe(403);
+
+    const impSuper = await request(app)
+      .post(`/api/users/${superId}/impersonate`)
+      .set('x-api-key', 'regular-admin-key');
+    expect(impSuper.status).toBe(403);
+
+    const rotSuper = await request(app)
+      .post(`/api/users/${superId}/regenerate-key`)
+      .set('x-api-key', 'regular-admin-key');
+    expect(rotSuper.status).toBe(403);
+
+    const roleSuper = await request(app)
+      .patch(`/api/users/${superId}/role`)
+      .set('x-api-key', 'regular-admin-key')
+      .send({ role: 'user' });
+    expect(roleSuper.status).toBe(403);
+
+    // Even a superadmin cannot desync is_superadmin=1 with role='user'
+    const desyncRole = await request(app)
+      .patch(`/api/users/${superId}/role`)
+      .set('x-api-key', 'super-key')
+      .send({ role: 'user' });
+    expect(desyncRole.status).toBe(400);
+  });
+
+  it('includes stable code="account_blocked" for blocked users', async () => {
+    await userRepo.create({
+      username: 'blocked_u',
+      email: 'blocked@company.ru',
+      password_hash: hashPassword('pass1234'),
+      api_key: 'blocked-user-key',
+      role: 'user',
+      is_blocked: true,
+    });
+    const res = await request(app).get('/api/billing').set('x-api-key', 'blocked-user-key');
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('account_blocked');
   });
 });

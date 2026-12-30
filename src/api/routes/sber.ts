@@ -71,7 +71,7 @@ sberCallbackRouter.get('/', async (req: Request, res: Response) => {
   const error = req.query.error as string | undefined;
 
   const fail = (reason: string) => {
-    return res.redirect(`/#/sber?sber=error&sber_error=${encodeURIComponent(reason)}`);
+    return res.redirect(`/app.html#/sber?sber=error&sber_error=${encodeURIComponent(reason)}`);
   };
 
   if (error) {
@@ -105,8 +105,11 @@ sberCallbackRouter.get('/', async (req: Request, res: Response) => {
     } catch (infoErr) {
       logger.warn('[sber] client-info fetch failed (non-fatal)', { err: (infoErr as Error).message });
     }
-    void logIntegrationEvent({ integration: 'sber', event_type: 'config_changed', summary: 'Сбербанк подключён (OAuth)' });
-    return res.redirect('/#/sber?sber=connected');
+    void logIntegrationEvent({
+      integration: 'sber', event_type: 'config_changed', owner_user_id: ownerUserId,
+      summary: 'Сбербанк подключён (OAuth)',
+    });
+    return res.redirect('/app.html#/sber?sber=connected');
   } catch (err) {
     logger.error('[sber] callback failed', { err: (err as Error).message });
     return fail((err as Error).message);
@@ -148,7 +151,10 @@ router.post('/seed-token', requireAdmin, async (req: Request, res: Response) => 
     payer_bank_corr_account: payer_bank_corr_account ?? null,
   }, ownerOf(req));
   await sberTokenRepo.setRefreshMeta(ownerOf(req), { ok: true, source: 'manual' });
-  void logIntegrationEvent({ integration: 'sber', event_type: 'config_changed', summary: 'Сбербанк подключён (токен вручную)' });
+  void logIntegrationEvent({
+    integration: 'sber', event_type: 'config_changed', owner_user_id: ownerOf(req),
+    summary: 'Сбербанк подключён (токен вручную)',
+  });
   // Ключ приложения бессрочный — сразу проверяем, что пару можно обновлять
   // автоматически (ошибка иначе всплыла бы только через месяц). Не бессрочный —
   // не трогаем: обновление превратило бы 30-дневный токен в часовой, зависящий
@@ -245,7 +251,7 @@ router.post('/tls-cert', requireAdmin, async (req: Request, res: Response) => {
   try {
     const r = await installTlsCert({ pfx, password, ownerUserId: ownerOf(req) });
     void logIntegrationEvent({
-      integration: 'sber', event_type: 'config_changed',
+      integration: 'sber', event_type: 'config_changed', owner_user_id: ownerOf(req),
       summary: `Сбербанк: загружен новый TLS-сертификат${r.status.valid_to ? ` (действует до ${fmtRuDate(new Date(r.status.valid_to))})` : ''}`,
     });
     return res.json({ data: { tls: r.status, note: r.note ?? null } });
@@ -266,7 +272,7 @@ router.post('/client-secret', requireAdmin, async (req: Request, res: Response) 
   try {
     const r = await setClientSecretFromUser(secret, { makePerpetual: body.make_perpetual !== false });
     void logIntegrationEvent({
-      integration: 'sber', event_type: 'config_changed',
+      integration: 'sber', event_type: 'config_changed', owner_user_id: ownerOf(req),
       summary: r.perpetual ? 'Сбербанк: client_secret заменён на бессрочный' : 'Сбербанк: введён новый client_secret (40 дней)',
     });
     return res.json({ data: { perpetual: r.perpetual, warning: r.warning ?? null, secret: await secretStatus() } });
@@ -276,10 +282,13 @@ router.post('/client-secret', requireAdmin, async (req: Request, res: Response) 
 });
 
 // POST /api/sber/client-secret/perpetual — заменить текущий секрет на бессрочный.
-router.post('/client-secret/perpetual', requireAdmin, async (_req: Request, res: Response) => {
+router.post('/client-secret/perpetual', requireAdmin, async (req: Request, res: Response) => {
   try {
     await makeSecretPerpetual();
-    void logIntegrationEvent({ integration: 'sber', event_type: 'config_changed', summary: 'Сбербанк: client_secret заменён на бессрочный' });
+    void logIntegrationEvent({
+      integration: 'sber', event_type: 'config_changed', owner_user_id: ownerOf(req),
+      summary: 'Сбербанк: client_secret заменён на бессрочный',
+    });
     return res.json({ data: { secret: await secretStatus() } });
   } catch (err) {
     return res.status(502).json({ error: (err as Error).message });
@@ -352,8 +361,12 @@ router.post('/payments/sync', async (req: Request, res: Response) => {
 });
 
 router.post('/disconnect', requireAdmin, async (req: Request, res: Response) => {
-  await sberTokenRepo.clear(ownerOf(req));
-  void logIntegrationEvent({ integration: 'sber', event_type: 'config_changed', summary: 'Сбербанк отключён' });
+  const owner = ownerOf(req);
+  await sberTokenRepo.clear(owner);
+  void logIntegrationEvent({
+    integration: 'sber', event_type: 'config_changed', owner_user_id: owner,
+    summary: 'Сбербанк отключён',
+  });
   return res.json({ success: true });
 });
 

@@ -33,20 +33,20 @@ function wrapLines(text: string, maxChars: number, maxLines: number): string[] {
   if (words.length === 0) return [];
   const lines: string[] = [];
   let cur = '';
-  for (const word of words) {
+  for (let idx = 0; idx < words.length; idx++) {
+    const word = words[idx];
     const candidate = cur ? `${cur} ${word}` : word;
     if (candidate.length <= maxChars) {
       cur = candidate;
     } else {
       if (cur) lines.push(cur);
-      cur = word.length > maxChars ? `${word.slice(0, maxChars - 1)}…` : word;
       if (lines.length === maxLines - 1) {
-        // Собираем остаток на последней строке с усечением
-        const restIdx = words.indexOf(word);
-        const tail = words.slice(restIdx).join(' ');
+        // Собираем остаток на последней строке с усечением (по текущему индексу, не indexOf)
+        const tail = words.slice(idx).join(' ');
         cur = tail.length > maxChars ? `${tail.slice(0, maxChars - 1).trim()}…` : tail;
         break;
       }
+      cur = word.length > maxChars ? `${word.slice(0, maxChars - 1)}…` : word;
     }
   }
   if (cur && lines.length < maxLines) lines.push(cur);

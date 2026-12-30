@@ -144,7 +144,7 @@ describe('notifyWeeklyPriceRises', () => {
     expect(rises).toHaveBeenCalledWith(7, WEEK);
     expect(sqlCalls().some(s => /INSERT IGNORE INTO owner_digest_sends/.test(s))).toBe(true);
     expect(runMock).toHaveBeenCalledWith(7, PRICE_DIGEST_KIND, '2026-W39', 1);
-    expect(throttle).toHaveBeenCalledWith('price_digest', null);
+    expect(throttle).toHaveBeenCalledWith('price_digest', null, 7);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls.map(c => c[1])).toEqual(['111', '-100222']);
     expect(send.mock.calls[0][0]).toBe('tok');

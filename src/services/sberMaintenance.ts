@@ -8,8 +8,10 @@ import { tlsStatus, fmtRuDate, TLS_WARN_DAYS } from './sberTls';
 import { logIntegrationEvent } from '../integration/integrationLog';
 import { sendErrorEmail } from '../utils/mailer';
 import { logger } from '../utils/logger';
+import { config } from '../config';
+import { invoiceUrl } from '../utils/invoiceUrl';
 
-const SBER_PAGE = 'https://scanflow.ru/#/sber';
+const SBER_PAGE = `${config.publicBaseUrl}/app.html#/sber`;
 
 /**
  * Ночное обслуживание подключений к Сбербанку (дизайн 2026-09-29):
@@ -141,7 +143,7 @@ export async function pollSberPaymentStatuses(opts: { ownerUserId?: number; minA
           await sendOwnerAlert(r.owner_user_id, `pay_fail:${r.invoice_id}`,
             `❌ Сбербанк: платёжка по накладной №${r.invoice_number ?? '—'} (${r.supplier ?? 'поставщик не указан'}, ${r.amount} ₽) — ${label}.`
             + (st.bankComment ? `\nКомментарий банка: ${st.bankComment}` : '')
-            + `\nНакладная: https://scanflow.ru/#/invoices/${r.invoice_id}`, 24 * 365);
+            + `\nНакладная: ${invoiceUrl(r.invoice_id)}`, 24 * 365);
         }
       }
     } catch (err) {

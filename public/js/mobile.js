@@ -33,8 +33,11 @@ const App = {
     // (auth.ts). В обоих случаях работать дальше нельзя — на экран входа.
     let signOut = res.status === 401 ? 'Войдите ещё раз.' : null;
     if (res.status === 403) {
-      const reason = await res.clone().json().then(b => String(b.error || ''), () => '');
-      if (/приостановлен/i.test(reason)) signOut = reason;
+      const body = await res.clone().json().then(b => b || {}, () => ({}));
+      const reason = String(body.error || '');
+      if (body.code === 'account_blocked' || body.error_code === 'accountBlocked' || /приостановлен/i.test(reason)) {
+        signOut = reason || 'Войдите ещё раз.';
+      }
     }
     if (signOut) {
       Mobile.signedOut(signOut);

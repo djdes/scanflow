@@ -24,6 +24,7 @@ import {
   loadRowsForKeys,
   readPlatformSetting,
   upsertManualOverride,
+  upsertManualOverridesBulk,
   updatePlatformSetting,
   writeTranslationAudit,
 } from './store';
@@ -389,6 +390,7 @@ export async function importLocaleEntries(input: {
   let imported = 0;
   let skipped = 0;
   const errors: Array<{ key: string; code: string; expected?: string }> = [];
+  const toWrite = new Map<string, { key: string; value: string; sourceRu: string | null }>();
 
   for (const item of validPairs) {
     if (!Object.hasOwn(base, item.key)) {
@@ -418,21 +420,24 @@ export async function importLocaleEntries(input: {
       continue;
     }
     if (check.kind === 'save') {
-      if (existing && existing.value === check.value) {
+      if (existing && existing.value === check.value && !toWrite.has(item.key)) {
         skipped++;
         continue;
       }
-      await upsertManualOverride({
-        locale: input.locale,
+      toWrite.set(item.key, {
         key: item.key,
         value: check.value,
         sourceRu: input.locale === DEFAULT_LOCALE ? null : sourceRu,
-        userId: input.actor.userId,
       });
-      imported++;
     } else {
       skipped++;
     }
+  }
+
+  const batchEntries = [...toWrite.values()];
+  if (batchEntries.length > 0) {
+    await upsertManualOverridesBulk(input.locale, batchEntries, input.actor.userId);
+    imported = batchEntries.length;
   }
 
   if (imported > 0) {

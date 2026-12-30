@@ -2961,6 +2961,31 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 106,
+    name: 'approval_requests.requested_amount — согласованный потолок суммы платежа',
+    detect: exec => hasColumn(exec, 'approval_requests', 'requested_amount'),
+    run: async exec => {
+      if (!(await hasColumn(exec, 'approval_requests', 'requested_amount'))) {
+        await exec.query('ALTER TABLE approval_requests ADD COLUMN requested_amount DECIMAL(14,2) NULL');
+      }
+    },
+  },
+  {
+    version: 107,
+    name: 'notification_sends.owner_user_id — пер-тенантный лимит уведомлений',
+    detect: async exec =>
+      (await hasColumn(exec, 'notification_sends', 'owner_user_id'))
+      && (await hasIndex(exec, 'notification_sends', 'idx_notification_sends_owner_created')),
+    run: async exec => {
+      if (!(await hasColumn(exec, 'notification_sends', 'owner_user_id'))) {
+        await exec.query('ALTER TABLE notification_sends ADD COLUMN owner_user_id INT NULL');
+      }
+      if (!(await hasIndex(exec, 'notification_sends', 'idx_notification_sends_owner_created'))) {
+        await exec.query('CREATE INDEX idx_notification_sends_owner_created ON notification_sends (owner_user_id, created_at)');
+      }
+    },
+  },
 ];
 
 export async function runMigrations(pool: Pool): Promise<void> {

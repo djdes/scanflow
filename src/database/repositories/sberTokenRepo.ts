@@ -1,4 +1,28 @@
 import { getDb } from '../db';
+import { openSecret, sealSecret } from '../../sber/secretBox';
+import { logger } from '../../utils/logger';
+
+const SBER_TOKEN_PURPOSE = 'sber-oauth-token';
+
+function sealSberToken(plain: string): string {
+  if (!plain || plain.startsWith('v1:')) return plain;
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.length < 32) return plain;
+  return sealSecret(plain, SBER_TOKEN_PURPOSE);
+}
+
+function openSberToken(stored: string, ownerUserId: number): string {
+  if (!stored || !stored.startsWith('v1:')) return stored;
+  try {
+    return openSecret(stored, SBER_TOKEN_PURPOSE);
+  } catch (err) {
+    logger.error('[sber] stored OAuth token cannot be decrypted (JWT_SECRET changed?)', {
+      ownerUserId,
+      error: (err as Error).message,
+    });
+    return '';
+  }
+}
 
 export interface SberToken {
   id: number;
@@ -42,7 +66,12 @@ export const sberTokenRepo = {
     const row = await getDb()
       .prepare('SELECT * FROM sber_connections WHERE owner_user_id = ?')
       .get<SberToken>(ownerUserId);
-    return row ?? null;
+    if (!row) return null;
+    return {
+      ...row,
+      access_token: openSberToken(row.access_token, ownerUserId),
+      refresh_token: openSberToken(row.refresh_token, ownerUserId),
+    };
   },
 
   async upsert(input: UpsertSberTokenInput, ownerUserId: number): Promise<void> {
@@ -69,8 +98,8 @@ export const sberTokenRepo = {
         updated_at = NOW()
     `).run({
       owner_user_id: ownerUserId,
-      access_token: input.access_token,
-      refresh_token: input.refresh_token,
+      access_token: sealSberToken(input.access_token),
+      refresh_token: sealSberToken(input.refresh_token),
       expires_at: input.expires_at,
       account_number: input.account_number ?? null,
       org_name: input.org_name ?? null,
@@ -89,7 +118,7 @@ export const sberTokenRepo = {
       UPDATE sber_connections
          SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = NOW()
        WHERE owner_user_id = ?
-    `).run(input.access_token, input.refresh_token, input.expires_at, ownerUserId);
+    `).run(sealSberToken(input.access_token), sealSberToken(input.refresh_token), input.expires_at, ownerUserId);
   },
 
   async updatePayerDetails(input: {

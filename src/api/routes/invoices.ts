@@ -559,7 +559,7 @@ router.get('/:id', async (req: Request, res: Response) => {
     // Уведомление «фото загружено» уходит ДО распознавания, поэтому ссылка на
     // такую страницу успевает разойтись по чатам (инцидент 16.07, накладная
     // №654). Подсказываем фронту, куда переключиться, вместо «не найдено».
-    const mergedInto = await invoiceRepo.resolveMergeTarget(id);
+    const mergedInto = await invoiceRepo.resolveMergeTarget(id, ownerScopeFor(req));
     if (mergedInto) {
       res.status(404).json({ error: 'Накладная уже объединена с другой', merged_into: mergedInto });
       return;
@@ -1623,20 +1623,26 @@ router.post('/delete-batch', async (req: Request, res: Response) => {
 // POST /api/invoices/canonicalize-suppliers — retroactively rewrite supplier
 // names in existing invoices to the canonical form (ООО "Name" / ИП Name).
 // Safe to run repeatedly — canonicalizeSupplierName is idempotent.
-router.post('/canonicalize-suppliers', requireAdmin, async (_req: Request, res: Response) => {
+// Scoped to the caller's own company (rules 19 & 34: unconditional tenant isolation).
+router.post('/canonicalize-suppliers', requireAdmin, async (req: Request, res: Response) => {
+  const ownerId = ownerScopeFor(req);
+  if (ownerId == null) {
+    res.status(401).json({ error: 'Нужно войти заново' });
+    return;
+  }
   const db = getDb();
   const rows = await db.prepare(
-    `SELECT id, supplier FROM invoices WHERE supplier IS NOT NULL AND supplier != ''`
-  ).all<{ id: number; supplier: string }>();
+    `SELECT id, supplier FROM invoices WHERE owner_user_id = ? AND supplier IS NOT NULL AND supplier != ''`
+  ).all<{ id: number; supplier: string }>(ownerId);
 
-  const update = db.prepare('UPDATE invoices SET supplier = ? WHERE id = ?');
+  const update = db.prepare('UPDATE invoices SET supplier = ? WHERE id = ? AND owner_user_id = ?');
   let updated = 0;
   const changes: Array<{ id: number; before: string; after: string }> = [];
 
   for (const row of rows) {
     const canonical = canonicalizeSupplierName(row.supplier);
     if (canonical && canonical !== row.supplier) {
-      await update.run(canonical, row.id);
+      await update.run(canonical, row.id, ownerId);
       updated++;
       if (changes.length < 20) {
         changes.push({ id: row.id, before: row.supplier, after: canonical });
@@ -1644,7 +1650,7 @@ router.post('/canonicalize-suppliers', requireAdmin, async (_req: Request, res: 
     }
   }
 
-  logger.info('Canonicalized supplier names', { total: rows.length, updated });
+  logger.info('Canonicalized supplier names', { ownerId, total: rows.length, updated });
   res.json({
     data: {
       scanned: rows.length,
@@ -1844,8 +1850,8 @@ router.put('/:invoiceId/items/:itemId/map', async (req: Request, res: Response) 
     transformedPrice = newPrice;
   }
 
-  // All mutations in one transaction
-  await getDb().transaction(async (txn) => {
+  // All mutations in one transaction (AsyncLocalStorage binds getDb() to this txn)
+  await getDb().transaction(async () => {
     await invoiceRepo.mapItem(itemId, onec_guid, displayName);
 
     // Write transformed quantity/unit/price on the item if applicable
@@ -1888,11 +1894,9 @@ router.put('/:invoiceId/items/:itemId/map', async (req: Request, res: Response) 
         }, mappingOwnerId);
       }
     }
-    // Touch txn so unused-param lint stays quiet — actual writes go through repos.
-    void txn;
   });
   // Invalidate mapper cache so the next fuzzy lookup rebuilds
-  if (mapper) mapper.invalidateCache();
+  if (mapper) mapper.invalidateCache(mappingOwnerId);
 
   if (mappingV2) {
     // Прежняя позиция, которую человек заменил или очистил, — «не это» для
@@ -2369,11 +2373,10 @@ router.patch('/:invoiceId/items/:itemId', async (req: Request, res: Response) =>
     return;
   }
 
-  await getDb().transaction(async (txn) => {
+  await getDb().transaction(async () => {
     await invoiceRepo.updateItemFields(itemId, fields);
     // Keep the invoice total + mismatch flag in sync with the edited items.
     await invoiceRepo.recalculateTotal(invoiceId);
-    void txn;
   });
   for (const [field, value] of Object.entries(fields)) {
     await logEdit({
@@ -2628,14 +2631,35 @@ router.post('/:id/send-sber', async (req: Request, res: Response) => {
     });
   }
 
+  // Сумма платежа: по умолчанию — сумма накладной; человек может поправить её
+  // для этой платёжки в окне Сбера (amount_override), не трогая накладную.
+  // Разбираем ДО проверки лимита согласования, чтобы amount_override не обходил порог.
+  const rawAmount = (req.body as { amount_override?: unknown }).amount_override;
+  let amountOverride: number | null = null;
+  if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
+    const n = typeof rawAmount === 'number' ? rawAmount : Number(String(rawAmount).replace(/\s/g, '').replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0.01 || n > 1e10) return res.status(400).json({ error: 'Сумма платежа должна быть положительным числом' });
+    amountOverride = Math.round(n * 100) / 100;
+  }
+  const invoiceTotalRounded = typeof invoice.total_sum === 'number'
+    ? Math.round(invoice.total_sum * 100) / 100
+    : 0;
+  const effectiveAmount = amountOverride ?? invoiceTotalRounded;
+  if (amountOverride == null && (!invoice.total_sum || invoice.total_sum <= 0)) {
+    return res.status(400).json({ error: 'В накладной нет суммы — укажите её', code: 'no_total' });
+  }
+
   // Amount-based approval gate. The existing payment route remains the single
   // execution path; a large payment first creates an auditable request and can
-  // only continue after an admin decision.
+  // only continue after an admin decision covering effectiveAmount.
   const automation = await automationRepo.get();
   if (automation.payment_approval_threshold != null
-      && (invoice.total_sum ?? 0) > automation.payment_approval_threshold
-      && !(await approvalRepo.hasApproved(id, 'sber'))) {
-    const approval = await approvalRepo.create(id, 'sber', req.user?.id ?? null, 'Автоматически создано по лимиту суммы');
+      && effectiveAmount > automation.payment_approval_threshold
+      && !(await approvalRepo.hasApproved(id, 'sber', effectiveAmount))) {
+    const approvalNote = amountOverride != null && amountOverride !== invoiceTotalRounded
+      ? `Автоматически создано по лимиту суммы (сумма платежа: ${rub(effectiveAmount)})`
+      : 'Автоматически создано по лимиту суммы';
+    const approval = await approvalRepo.create(id, 'sber', req.user?.id ?? null, approvalNote, null, effectiveAmount);
     return res.status(409).json({
       error: `Платёж больше ${rub(automation.payment_approval_threshold)} — ждёт согласования`,
       needs_approval: true,
@@ -2657,18 +2681,6 @@ router.post('/:id/send-sber', async (req: Request, res: Response) => {
         existing_payment_number: existingPayment.sber_payment_number,
       });
     }
-  }
-  // Сумма платежа: по умолчанию — сумма накладной; человек может поправить её
-  // для этой платёжки в окне Сбера (amount_override), не трогая накладную.
-  const rawAmount = (req.body as { amount_override?: unknown }).amount_override;
-  let amountOverride: number | null = null;
-  if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
-    const n = typeof rawAmount === 'number' ? rawAmount : Number(String(rawAmount).replace(/\s/g, '').replace(',', '.'));
-    if (!Number.isFinite(n) || n < 0.01 || n > 1e10) return res.status(400).json({ error: 'Сумма платежа должна быть положительным числом' });
-    amountOverride = Math.round(n * 100) / 100;
-  }
-  if (amountOverride == null && (!invoice.total_sum || invoice.total_sum <= 0)) {
-    return res.status(400).json({ error: 'В накладной нет суммы — укажите её', code: 'no_total' });
   }
   // Нет ИНН — не отказ: ниже поставщика можно выбрать из справочника.
 
@@ -2711,6 +2723,15 @@ router.post('/:id/send-sber', async (req: Request, res: Response) => {
     }
     if (!/^[0-9]{9}$/.test(o.bank_bic)) {
       return res.status(400).json({ error: 'БИК банка — 9 цифр' });
+    }
+    if (o.account && !/^[0-9]{20}$/.test(String(o.account).trim())) {
+      return res.status(400).json({ error: 'Расчётный счёт поставщика — 20 цифр' });
+    }
+    if (o.bank_corr_account && !/^[0-9]{20}$/.test(String(o.bank_corr_account).trim())) {
+      return res.status(400).json({ error: 'Корреспондентский счёт банка — 20 цифр' });
+    }
+    if (o.kpp && !/^[0-9]{9}$/.test(String(o.kpp).trim())) {
+      return res.status(400).json({ error: 'КПП поставщика — 9 цифр' });
     }
     const contract = confirmedContract(overrides);
     if (typeof contract === 'string') return res.status(400).json({ error: contract });

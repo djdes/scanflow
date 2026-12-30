@@ -101,7 +101,7 @@ describe('emit(): пакетный режим уведомлений', () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(vi.mocked(sendMessage).mock.calls.map(c => c[1])).toEqual(['111', '-100222']);
     expect(checkAndRecordSend).toHaveBeenCalledTimes(3);
-    expect(checkAndRecordSend).toHaveBeenLastCalledWith('batch_summary', null);
+    expect(checkAndRecordSend).toHaveBeenLastCalledWith('batch_summary', null, 7);
 
     const text = vi.mocked(sendMessage).mock.calls[0][2] as string;
     expect(text.split('\n')[0]).toBe(

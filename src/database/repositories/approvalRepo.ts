@@ -14,6 +14,7 @@ export interface ApprovalRequestRow {
   decision_note: string | null;
   execution_error: string | null;
   batch_id: string | null;
+  requested_amount?: number | null;
   created_at: string;
   decided_at: string | null;
   invoice_number?: string | null;
@@ -24,17 +25,38 @@ export interface ApprovalRequestRow {
 }
 
 export const approvalRepo = {
-  async create(invoiceId: number, action: ApprovalAction, requestedBy: number | null, note?: string | null, batchId?: string | null): Promise<ApprovalRequestRow> {
+  async create(
+    invoiceId: number,
+    action: ApprovalAction,
+    requestedBy: number | null,
+    note?: string | null,
+    batchId?: string | null,
+    requestedAmount?: number | null,
+  ): Promise<ApprovalRequestRow> {
+    const cleanNote = note?.trim().slice(0, 2000) || null;
+    const normalizedAmount = requestedAmount != null && Number.isFinite(requestedAmount)
+      ? Math.round(requestedAmount * 100) / 100
+      : null;
     const existing = await getDb().prepare(`
       SELECT * FROM approval_requests
        WHERE invoice_id = ? AND action = ? AND status = 'pending'
        ORDER BY id DESC LIMIT 1
     `).get<ApprovalRequestRow>(invoiceId, action);
-    if (existing) return existing;
+    if (existing) {
+      if (normalizedAmount != null && (existing.requested_amount == null || normalizedAmount > Number(existing.requested_amount))) {
+        await getDb().prepare(`
+          UPDATE approval_requests
+             SET requested_amount = ?, request_note = COALESCE(?, request_note)
+           WHERE id = ? AND status = 'pending'
+        `).run(normalizedAmount, cleanNote, existing.id);
+        return (await this.getById(existing.id)) ?? existing;
+      }
+      return existing;
+    }
     const result = await getDb().prepare(`
-      INSERT INTO approval_requests (invoice_id, action, requested_by, request_note, batch_id)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(invoiceId, action, requestedBy, note?.trim().slice(0, 2000) || null, batchId || null);
+      INSERT INTO approval_requests (invoice_id, action, requested_by, request_note, batch_id, requested_amount)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(invoiceId, action, requestedBy, cleanNote, batchId || null, normalizedAmount);
     return (await this.getById(Number(result.lastInsertRowid)))!;
   },
 
@@ -43,13 +65,25 @@ export const approvalRepo = {
     return row ?? null;
   },
 
-  async hasApproved(invoiceId: number, action: ApprovalAction): Promise<boolean> {
+  async hasApproved(invoiceId: number, action: ApprovalAction, requiredAmount?: number | null): Promise<boolean> {
+    if (requiredAmount == null) {
+      const row = await getDb().prepare(`
+        SELECT id FROM approval_requests
+         WHERE invoice_id = ? AND action = ? AND status = 'approved'
+         ORDER BY id DESC LIMIT 1
+      `).get<{ id: number }>(invoiceId, action);
+      return !!row;
+    }
     const row = await getDb().prepare(`
-      SELECT id FROM approval_requests
-       WHERE invoice_id = ? AND action = ? AND status = 'approved'
-       ORDER BY id DESC LIMIT 1
-    `).get<{ id: number }>(invoiceId, action);
-    return !!row;
+      SELECT ar.requested_amount, i.total_sum
+        FROM approval_requests ar
+        JOIN invoices i ON i.id = ar.invoice_id
+       WHERE ar.invoice_id = ? AND ar.action = ? AND ar.status = 'approved'
+       ORDER BY ar.id DESC LIMIT 1
+    `).get<{ requested_amount: number | null; total_sum: number | null }>(invoiceId, action);
+    if (!row) return false;
+    const approvedLimit = row.requested_amount != null ? Number(row.requested_amount) : Number(row.total_sum ?? 0);
+    return requiredAmount <= approvedLimit + 0.005;
   },
 
   async list(limit = 100, status?: ApprovalStatus, ownerUserId: number | null = null): Promise<ApprovalRequestRow[]> {

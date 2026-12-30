@@ -27,10 +27,16 @@ interface Sender {
   kind: TransportKind;
 }
 
+// Удаляем CR/LF из заголовков RFC822 — защита от header injection.
+function sanitizeHeader(s: string): string {
+  return String(s).replace(/[\r\n]+/g, ' ').trim();
+}
+
 // MIME-encoded Subject для UTF-8. Если все символы ASCII — оставляем как есть.
 function encodeSubject(s: string): string {
-  if (/^[\x20-\x7E]*$/.test(s)) return s;
-  return `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`;
+  const clean = sanitizeHeader(s);
+  if (/^[\x20-\x7E]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`;
 }
 
 // Прямой spawn /usr/sbin/sendmail -t -i, без nodemailer'овской обвязки.
@@ -40,19 +46,36 @@ function encodeSubject(s: string): string {
 // `sendmail -t -i` с пайпом RFC822 в stdin — реально шлёт outbound.
 // Diff-тест на проде подтвердил: SP1 (ASCII) и SP2 (cyrillic) через
 // этот путь доставляются Gmail.
+const SENDMAIL_TIMEOUT_MS = 30_000;
+
 async function pipeToSendmail(msg: MailPayload): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(SENDMAIL_PATH, ['-t', '-i'], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      finish(new Error('sendmail timed out'));
+    }, SENDMAIL_TIMEOUT_MS);
+    timer.unref?.();
+
     child.stderr.on('data', (d) => { stderr += d.toString(); });
-    child.once('error', reject);
+    child.stdin.on('error', (err) => finish(err));
+    child.once('error', (err) => finish(err));
     child.once('exit', (code) => code === 0
-      ? resolve()
-      : reject(new Error(`sendmail exit ${code}: ${stderr.slice(0, 200)}`)));
+      ? finish()
+      : finish(new Error(`sendmail exit ${code}: ${stderr.slice(0, 200)}`)));
     const messageId = `<${randomBytes(8).toString('hex')}.${Date.now()}@scanflow.ru>`;
     const body = [
-      `To: ${msg.to}`,
-      `From: ${msg.from}`,
+      `To: ${sanitizeHeader(msg.to)}`,
+      `From: ${sanitizeHeader(msg.from)}`,
       `Subject: ${encodeSubject(msg.subject)}`,
       'MIME-Version: 1.0',
       'Content-Type: text/html; charset=UTF-8',

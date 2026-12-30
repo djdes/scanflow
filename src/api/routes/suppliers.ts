@@ -250,6 +250,9 @@ router.post('/extract-from-photo', extractUpload.single('file'), async (req: Req
     if (ext === '.pdf') {
       const pdf = await pdfToImages(tmpPath, { maxPages: 1 });
       pdfCleanup = pdf.cleanup;
+      if (!pdf.paths.length) {
+        return res.status(400).json({ error: 'PDF-файл не содержит страниц' });
+      }
       imagePath = pdf.paths[0];
     }
 

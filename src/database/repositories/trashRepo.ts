@@ -53,41 +53,38 @@ async function insertRow(db: DbAdapter, table: string, row: Row, allowed: Set<st
 }
 
 export const trashRepo = {
-  /** Снимок в корзину, затем обычное удаление. Возвращает id записи корзины. */
+  /** Снимок в корзину, затем обычное удаление в одной транзакции (без гонки двойного удаления). */
   async moveToTrash(invoiceId: number, deletedBy: number | null, reason: string): Promise<number | null> {
-    const db = getDb();
-    const invoice = await db.prepare('SELECT * FROM invoices WHERE id = ?').get<Row>(invoiceId);
-    if (!invoice) return null;
-    const items = await db.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id').all<Row>(invoiceId);
-    const snapshots = await tableExists(db, 'invoice_snapshots')
-      ? await db.prepare('SELECT * FROM invoice_snapshots WHERE invoice_id = ? ORDER BY id').all<Row>(invoiceId)
-      : [];
-    const comments = await tableExists(db, 'invoice_comments')
-      ? await db.prepare('SELECT * FROM invoice_comments WHERE invoice_id = ? ORDER BY id').all<Row>(invoiceId)
-      : [];
-    const res = await db.prepare(
-      `INSERT INTO deleted_invoices
-         (invoice_id, owner_user_id, invoice_number, supplier, total_sum, file_name,
-          invoice_json, items_json, snapshots_json, comments_json, deleted_by, reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      invoiceId,
-      (invoice.owner_user_id as number | null) ?? null,
-      (invoice.invoice_number as string | null) ?? null,
-      (invoice.supplier as string | null) ?? null,
-      (invoice.total_sum as number | null) ?? null,
-      (invoice.file_name as string | null) ?? null,
-      JSON.stringify(invoice), JSON.stringify(items), JSON.stringify(snapshots), JSON.stringify(comments),
-      deletedBy, reason,
-    );
-    const trashId = Number(res.lastInsertRowid);
-    try {
+    return getDb().transaction(async txn => {
+      const invoice = await txn.prepare('SELECT * FROM invoices WHERE id = ? FOR UPDATE').get<Row>(invoiceId);
+      if (!invoice) return null;
+      const items = await txn.prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id').all<Row>(invoiceId);
+      const snapshots = await tableExists(txn, 'invoice_snapshots')
+        ? await txn.prepare('SELECT * FROM invoice_snapshots WHERE invoice_id = ? ORDER BY id').all<Row>(invoiceId)
+        : [];
+      const comments = await tableExists(txn, 'invoice_comments')
+        ? await txn.prepare('SELECT * FROM invoice_comments WHERE invoice_id = ? ORDER BY id').all<Row>(invoiceId)
+        : [];
+      const res = await txn.prepare(
+        `INSERT INTO deleted_invoices
+           (invoice_id, owner_user_id, invoice_number, supplier, total_sum, file_name,
+            invoice_json, items_json, snapshots_json, comments_json, deleted_by, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        invoiceId,
+        (invoice.owner_user_id as number | null) ?? null,
+        (invoice.invoice_number as string | null) ?? null,
+        (invoice.supplier as string | null) ?? null,
+        (invoice.total_sum as number | null) ?? null,
+        (invoice.file_name as string | null) ?? null,
+        JSON.stringify(invoice), JSON.stringify(items), JSON.stringify(snapshots), JSON.stringify(comments),
+        deletedBy, reason,
+      );
+      const trashId = Number(res.lastInsertRowid);
+      // AsyncLocalStorage binds invoiceRepo.delete() to this exact txn connection.
       await invoiceRepo.delete(invoiceId);
-    } catch (err) {
-      await db.prepare('DELETE FROM deleted_invoices WHERE id = ?').run(trashId);
-      throw err;
-    }
-    return trashId;
+      return trashId;
+    });
   },
 
   async list(ownerId: number): Promise<TrashEntry[]> {
@@ -111,31 +108,30 @@ export const trashRepo = {
 
   /** Вернуть накладную с прежним id. Своя компания проверяется по owner_user_id. */
   async restore(trashId: number, ownerId: number): Promise<number> {
-    const db = getDb();
-    const entry = await db.prepare(
-      'SELECT * FROM deleted_invoices WHERE id = ? AND owner_user_id = ?'
-    ).get<Row>(trashId, ownerId);
-    if (!entry) throw new TrashRestoreError('not_found', 'Запись в корзине не найдена');
-    const invoice = JSON.parse(String(entry.invoice_json)) as Row;
-    const items = JSON.parse(String(entry.items_json)) as Row[];
-    const snapshots = entry.snapshots_json ? JSON.parse(String(entry.snapshots_json)) as Row[] : [];
-    const comments = entry.comments_json ? JSON.parse(String(entry.comments_json)) as Row[] : [];
-    const invoiceId = Number(entry.invoice_id);
-    if (await db.prepare('SELECT id FROM invoices WHERE id = ?').get(invoiceId)) {
-      throw new TrashRestoreError('exists', 'Накладная с этим номером записи уже есть');
-    }
-    if (invoice.file_hash) {
-      const twin = await db.prepare(
-        'SELECT id FROM invoices WHERE owner_user_id <=> ? AND file_hash = ?'
-      ).get<{ id: number }>(invoice.owner_user_id ?? null, invoice.file_hash);
-      if (twin) {
-        throw new TrashRestoreError('duplicate_file', `Это же фото уже загружено заново — накладная #${twin.id}`);
+    const { invoiceId, items } = await getDb().transaction(async txn => {
+      const entry = await txn.prepare(
+        'SELECT * FROM deleted_invoices WHERE id = ? AND owner_user_id = ? FOR UPDATE'
+      ).get<Row>(trashId, ownerId);
+      if (!entry) throw new TrashRestoreError('not_found', 'Запись в корзине не найдена');
+      const invoice = JSON.parse(String(entry.invoice_json)) as Row;
+      const parsedItems = JSON.parse(String(entry.items_json)) as Row[];
+      const snapshots = entry.snapshots_json ? JSON.parse(String(entry.snapshots_json)) as Row[] : [];
+      const comments = entry.comments_json ? JSON.parse(String(entry.comments_json)) as Row[] : [];
+      const id = Number(entry.invoice_id);
+      if (await txn.prepare('SELECT id FROM invoices WHERE id = ? FOR UPDATE').get(id)) {
+        throw new TrashRestoreError('exists', 'Накладная с этим номером записи уже есть');
       }
-    }
-    await db.transaction(async txn => {
+      if (invoice.file_hash) {
+        const twin = await txn.prepare(
+          'SELECT id FROM invoices WHERE owner_user_id <=> ? AND file_hash = ? FOR UPDATE'
+        ).get<{ id: number }>(invoice.owner_user_id ?? null, invoice.file_hash);
+        if (twin) {
+          throw new TrashRestoreError('duplicate_file', `Это же фото уже загружено заново — накладная #${twin.id}`);
+        }
+      }
       await insertRow(txn, 'invoices', invoice, await columnsOf(txn, 'invoices'));
       const itemCols = await columnsOf(txn, 'invoice_items');
-      for (const item of items) await insertRow(txn, 'invoice_items', item, itemCols);
+      for (const item of parsedItems) await insertRow(txn, 'invoice_items', item, itemCols);
       if (snapshots.length && await tableExists(txn, 'invoice_snapshots')) {
         const snapCols = await columnsOf(txn, 'invoice_snapshots');
         for (const snap of snapshots) await insertRow(txn, 'invoice_snapshots', snap, snapCols);
@@ -145,6 +141,7 @@ export const trashRepo = {
         for (const c of comments) await insertRow(txn, 'invoice_comments', c, commentCols);
       }
       await txn.prepare('DELETE FROM deleted_invoices WHERE id = ?').run(trashId);
+      return { invoiceId: id, items: parsedItems };
     });
     const guids = [...new Set(items.map(i => i.onec_guid).filter((g): g is string => typeof g === 'string' && g !== ''))];
     if (guids.length) void recomputeMedianForGuids(guids, ownerId).catch(() => { /* logged inside */ });
