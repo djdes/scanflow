@@ -157,7 +157,7 @@ const InvoicePhotoViewer = {
     this.dialog.remove();
     this.dialog = null;
     document.body.style.overflow = this.scrollBefore || '';
-    if (this.returnFocus?.isConnected) this.returnFocus.focus();
+    if (this.returnFocus?.isConnected) this.returnFocus.focus({ preventScroll: true });
     this.pointers?.clear();
   },
 };

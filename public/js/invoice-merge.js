@@ -77,7 +77,7 @@ const InvoiceMerge = {
     dialog.querySelector('[data-cancel]').onclick = close;
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
     window.addEventListener('hashchange', close);
-    dialog.addEventListener('close', () => { window.removeEventListener('hashchange', close); dialog.remove(); returnFocus?.focus?.(); }, { once: true });
+    dialog.addEventListener('close', () => { window.removeEventListener('hashchange', close); dialog.remove(); returnFocus?.focus?.({ preventScroll: true }); }, { once: true });
     dialog.showModal(); target.focus();
   },
   async open(id) {
@@ -116,7 +116,8 @@ const InvoiceMerge = {
         try {
           await App.apiJson(`/invoices/${source.id}/merge-into/${target.id}`, { method: 'POST' });
           dialog.close(); App.notify('Страницы и товары объединены. Проверьте итог по скану.', 'success');
-          App.navigate(`#/invoices/${target.id}`); Invoices.showDetail(target.id);
+          if (Invoices._currentInvoiceId === target.id) Invoices.showDetail(target.id);
+          else Invoices.openInvoice(target.id);
         } catch (error) {
           showError(error); dialog.querySelectorAll('button, input').forEach(el => { el.disabled = false; });
         } finally { busy = false; }
@@ -158,7 +159,7 @@ const InvoiceMerge = {
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
     const navigate = () => { if (!busy) dialog.close(); };
     window.addEventListener('hashchange', navigate);
-    dialog.addEventListener('close', () => { ++version; clearTimeout(timer); window.removeEventListener('hashchange', navigate); dialog.remove(); returnFocus?.focus?.(); }, { once: true });
+    dialog.addEventListener('close', () => { ++version; clearTimeout(timer); window.removeEventListener('hashchange', navigate); dialog.remove(); returnFocus?.focus?.({ preventScroll: true }); }, { once: true });
     dialog.showModal(); query.focus(); await search();
   },
 };

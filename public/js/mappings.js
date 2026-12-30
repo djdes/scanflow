@@ -1,9 +1,10 @@
-/* global App, OnecCatalog, Mappings */
+/* global App, OnecCatalog, Mappings, ViewPosition */
 const Mappings = {
   mode: 'all',
   grouped: [],    // [{ onec_guid, mapped_name, variants: [...] }]
   unmapped: [],   // [{ id, scanned_name, ... }]
   expandedGuid: null,
+  _request: 0,
 
   async load() {
     await OnecCatalog.load();
@@ -40,15 +41,24 @@ const Mappings = {
   },
 
   async loadGrouped() {
+    const request = ++this._request;
     this.renderRejections().catch(() => {});
     this.renderRestore();
     try {
       const { data } = await App.apiJson('/mappings');
+      if (request !== this._request) return;
       this.grouped = data.grouped || [];
       this.unmapped = data.unmapped || [];
-      if (this.mode === 'all') this.renderGrouped();
+      if (this.mode === 'catalog') return;
+      const grouped = this.mode === 'all';
+      const tbody = document.getElementById(grouped ? 'mappings-tbody' : 'unmapped-tbody');
+      const restore = ViewPosition.capture(tbody, grouped ? 'data-guid' : 'data-scroll-key');
+      if (grouped) this.renderGrouped(document.getElementById('mappings-search')?.value || '');
       else this.renderUnmapped();
+      restore();
     } catch (e) {
+      if (request !== this._request) return;
+      App.notify('Не удалось обновить номенклатуру', 'error');
       console.error('Failed to load mappings', e);
     }
   },
@@ -402,7 +412,7 @@ const Mappings = {
     }
     const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     tbody.innerHTML = this.unmapped.map(m => `
-      <tr>
+      <tr data-scroll-key="${m.id}">
         <td>${esc(m.scanned_name)}</td>
         <td>
           <div class="nom-picker">

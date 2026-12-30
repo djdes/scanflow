@@ -16,20 +16,28 @@ const Shortcuts = {
   anyDialogOpen() { return !!document.querySelector('dialog[open]'); },
 
   rows() { return [...document.querySelectorAll('#invoices-tbody tr.clickable')]; },
-  focusRow(index) {
+  focusRow(index, reveal = true) {
     const rows = this.rows();
     if (!rows.length) return;
     this._row = Math.max(0, Math.min(rows.length - 1, index));
+    this._rowId = rows[this._row].dataset.invoiceId;
+    this._listUrl = Invoices._renderedUrl;
     rows.forEach((r, i) => r.classList.toggle('kb-focus', i === this._row));
-    rows[this._row].scrollIntoView({ block: 'nearest' });
+    if (reveal) rows[this._row].scrollIntoView({ block: 'nearest' });
   },
   currentRow() { const rows = this.rows(); return this._row >= 0 ? rows[this._row] : null; },
 
   init() {
     document.addEventListener('keydown', (e) => this.onKey(e));
-    // Перерисовка списка сбрасывает подсветку строки.
+    // После обновления J/K продолжают с той же накладной или её соседки.
     const tbody = document.getElementById('invoices-tbody');
-    if (tbody) new MutationObserver(() => { this._row = -1; }).observe(tbody, { childList: true });
+    if (tbody) new MutationObserver(() => {
+      if (this._row < 0) return;
+      const rows = this.rows();
+      if (!rows.length || this._listUrl !== Invoices._renderedUrl) { this._row = -1; return; }
+      const index = rows.findIndex(row => row.dataset.invoiceId === this._rowId);
+      this.focusRow(index < 0 ? this._row : index, false);
+    }).observe(tbody, { childList: true });
   },
 
   onKey(e) {
@@ -38,7 +46,7 @@ const Shortcuts = {
       this.openSearch();
       return;
     }
-    if (e.ctrlKey || e.metaKey || e.altKey || this.isEditing(e.target) || this.anyDialogOpen()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || this.isEditing(e.target) || this.anyDialogOpen() || document.querySelector('.ic-menu')) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     // Русская раскладка: о/л = j/k, ч = x, ф = a.
     const k = { 'о': 'j', 'л': 'k', 'ч': 'x', 'ф': 'a' }[key] || key;

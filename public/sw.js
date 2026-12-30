@@ -6,7 +6,7 @@
 // Меняете список файлов — меняйте номер версии кеша.
 importScripts('/js/share-inbox.js');
 
-const CACHE = 'sf-m-v11';
+const CACHE = 'sf-m-v12';
 const NETWORK_TIMEOUT_MS = 4000;
 const SHELL = [
   '/m/',
@@ -14,6 +14,7 @@ const SHELL = [
   '/css/mobile.css',
   '/css/ui-guard.css',
   '/css/i18n.css',
+  '/js/view-position.js',
   '/js/mobile-core.js',
   '/js/ui-guard.js',
   '/js/i18n.js',

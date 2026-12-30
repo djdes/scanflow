@@ -1,4 +1,4 @@
-/* global App, Upload */
+/* global App, Upload, ViewPosition */
 const RecognitionQueue = {
   timer: null,
   loading: false,
@@ -28,7 +28,7 @@ const RecognitionQueue = {
       this.render();
     } catch {
       const host = document.getElementById('recognition-queue-list');
-      if (host) host.innerHTML = '<p>Не удалось обновить очередь. Сохранённые задания остаются на сервере. <button type="button" class="btn btn-outline btn-sm" onclick="RecognitionQueue.refresh()">Повторить</button></p>';
+      if (host && !this.data) host.innerHTML = '<p>Не удалось обновить очередь. Сохранённые задания остаются на сервере. <button type="button" class="btn btn-outline btn-sm" onclick="RecognitionQueue.refresh()">Повторить</button></p>';
     } finally {
       this.loading = false;
       this.timer = setTimeout(() => { if (!document.hidden) this.refresh(); else this.schedule(); }, 10000);
@@ -62,8 +62,10 @@ const RecognitionQueue = {
     if (!state) return;
     const banner = document.getElementById('recognition-queue-banner');
     if (banner) {
+      const restore = ViewPosition.invoices();
       banner.hidden = state.total === 0;
       banner.innerHTML = `<strong>Распознаём фото: ${Number(state.total)}</strong><button type="button" class="info-tip" data-tip="Фото сохранены на сервере. Распознавание продолжится само, даже если закрыть страницу." aria-label="Подробнее об очереди распознавания">i</button><a href="#/upload">Смотреть →</a>`;
+      restore();
     }
     const host = document.getElementById('recognition-queue-list');
     if (!host || typeof Upload === 'undefined') return;
@@ -73,17 +75,19 @@ const RecognitionQueue = {
     const reason = !state.ai.available && state.total
       ? `<p class="recognition-queue-reason">${App.esc(state.ai.text)}. Файлы сохранены — распознаем, как только ИИ снова заработает.</p>` : '';
     // Пустую очередь не показываем (2026-11-17): блок появляется, только когда есть что ждать.
+    const restore = ViewPosition.capture(host);
     host.hidden = shown <= 0 && !reason;
     const rows = jobs.map(job => {
       const view = this.jobView(job);
       const side = (job.invoice_id ? Upload.invoiceLink(job.invoice_id, false) : '')
         + (job.state === 'retry' ? `<button type="button" class="btn btn-outline btn-sm" data-recognition-retry="${Number(job.id)}">Повторить сейчас</button>` : '');
-      return Upload.rowHtml({ thumb: Upload.fileThumb(job.original_name), name: job.original_name, tone: view.tone,
+      return Upload.rowHtml({ key: job.id, thumb: Upload.fileThumb(job.original_name), name: job.original_name, tone: view.tone,
         label: view.label, meta: `принято ${this.shortTime(job.created_at)}`, detail: view.detail, side });
     }).join('');
     const more = state.total > state.data.length
       ? `<p class="recognition-queue-help">И ещё ${Number(state.total) - state.data.length} — распознаем по порядку.</p>` : '';
     host.innerHTML = `${shown > 0 ? `<div class="recognition-queue-heading"><h3>Ждут распознавания · ${shown}</h3><button type="button" class="info-tip" data-tip="Файлы уже на сервере и распознаются по очереди. Страницу можно закрыть — ничего не пропадёт." aria-label="Подробнее об очереди распознавания">i</button></div>` : ''}${reason}${rows}${shown > 0 ? more : ''}<p class="recognition-queue-action-error" role="alert" hidden></p>`;
+    restore();
     host.querySelectorAll('[data-recognition-retry]').forEach(button => { button.onclick = async () => {
       button.disabled = true;
       try { await App.apiJson(`/recognition-queue/${button.dataset.recognitionRetry}/retry`, { method: 'POST' }); await this.refresh(); }

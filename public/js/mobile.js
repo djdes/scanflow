@@ -1,4 +1,4 @@
-/* global MobileCore, Upload, RecognitionQueue, ShareInbox, jsQR */
+/* global MobileCore, Upload, RecognitionQueue, ShareInbox, jsQR, ViewPosition */
 // Мобильное приложение /m/ (спек docs/superpowers/specs/2026-11-06-mobile-app-design.md).
 // Экраны: вход, главная, список, накладная. Отправку фото не пишем заново —
 // это upload.js кабинета (очередь в IndexedDB, повторы, обход WebKit 319985);
@@ -110,6 +110,8 @@ const Mobile = {
   list: { view: 'all', items: [], total: 0, loading: false },
   stats: null,
   invoice: null,
+  invoiceRequest: 0,
+  homeRequest: 0,
   photoUrls: [],
   installEvent: null,
   pollTimer: null,
@@ -186,6 +188,7 @@ const Mobile = {
   route() {
     clearTimeout(this.pollTimer);
     this.revokePhotos();
+    this.$('m-photos')?.replaceChildren();
     const hash = location.hash || '#/';
     if (hash.startsWith('#/qr-login/')) {
       history.replaceState(history.state, '', '/m/');
@@ -210,7 +213,9 @@ const Mobile = {
     this.showHome(hash === '#/camera');
   },
 
-  show(name) {
+  show(name, scrollY) {
+    const changed = this.screen !== name;
+    if (this.screen === 'list' && name === 'invoice') this.list.scrollY = window.scrollY;
     // Новый экран — снова только основное: раскрытое «Ещё» сворачиваем.
     if (this.screen !== name) {
       document.querySelectorAll('.m-more-toggle[aria-expanded="true"]').forEach(btn => {
@@ -223,7 +228,7 @@ const Mobile = {
     for (const id of ['login', 'home', 'list', 'invoice']) this.$(`screen-${id}`).hidden = id !== name;
     this.$('m-back').hidden = name === 'login' || name === 'home';
     document.querySelector('.m-aa').hidden = name === 'login';
-    window.scrollTo(0, 0);
+    if (changed || scrollY != null) window.scrollTo(0, scrollY || 0);
   },
 
   onHashChange() {
@@ -651,6 +656,7 @@ const Mobile = {
   },
 
   async loadHome() {
+    const request = ++this.homeRequest;
     const recent = this.$('m-recent');
     if (!recent.innerHTML) recent.innerHTML = '<p class="m-empty">Загружаем…</p>';
     try {
@@ -658,7 +664,8 @@ const Mobile = {
         App.apiJson('/invoices/stats'),
         App.apiJson('/invoices?limit=5'),
       ]);
-      if (this.screen !== 'home') return;
+      if (request !== this.homeRequest || this.screen !== 'home') return;
+      const restore = ViewPosition.capture(recent);
       this.stats = stats.data.workflow || {};
       this.renderCounts();
       this.setBadge(this.stats.attention);
@@ -666,10 +673,11 @@ const Mobile = {
       recent.innerHTML = items.length
         ? items.map(inv => this.cardHtml(inv)).join('')
         : '<p class="m-empty">Накладных пока нет. Снимите первую.</p>';
+      restore();
       if (items.some(inv => MobileCore.isReading(inv))) this.schedulePoll();
     } catch (err) {
-      if (err.status === 401 || this.screen !== 'home') return;
-      recent.innerHTML = `<p class="m-empty">${navigator.onLine ? 'Не загрузилось.' : 'Нет интернета.'}</p>`;
+      if (request !== this.homeRequest || err.status === 401 || this.screen !== 'home') return;
+      if (!recent.querySelector('.m-card')) recent.innerHTML = `<p class="m-empty">${navigator.onLine ? 'Не загрузилось.' : 'Нет интернета.'}</p>`;
       this.schedulePoll(15000);
     }
   },
@@ -701,7 +709,7 @@ const Mobile = {
     const state = MobileCore.invoiceState(inv);
     const meta = [inv.invoice_number ? `№ ${inv.invoice_number}` : '', MobileCore.relativeDay(inv.invoice_date || inv.created_at)]
       .filter(Boolean).join(' · ');
-    return `<a class="m-card m-card--${state.tone}" href="#/inv/${Number(inv.id)}">
+    return `<a class="m-card m-card--${state.tone}" data-scroll-key="${Number(inv.id)}" href="#/inv/${Number(inv.id)}">
       <span class="m-card__name">${App.esc(inv.supplier || 'Поставщик не прочитан')}</span>
       <span class="m-card__row">
         ${this.pillHtml(state)}
@@ -713,47 +721,76 @@ const Mobile = {
 
   // ── Список ─────────────────────────────────────────────────────────────
   showList(view) {
-    const changed = this.list.view !== view || this.screen !== 'list';
-    this.show('list');
-    this.list.view = view;
+    const changed = this.list.view !== view || !this.list.items.length;
+    const returning = this.screen === 'invoice' && !changed;
+    if (changed) {
+      this.list = { view, items: [], total: 0, loading: false };
+      this.$('m-list').innerHTML = '<p class="m-empty">Загружаем…</p>';
+      this.$('m-list-more').hidden = this.$('m-send-all').hidden = true;
+      this.$('m-fab').hidden = false;
+    } else if (this.screen !== 'list' && this.list.loading) {
+      // Ответ на запрос, начатый до открытия карточки, уже может быть устаревшим.
+      this.list = { ...this.list, loading: false };
+    }
+    this.show('list', returning ? this.list.scrollY : changed ? 0 : undefined);
     document.querySelectorAll('.m-seg__item').forEach(a => {
       const active = a.dataset.view === view;
       a.classList.toggle('is-active', active);
       a.setAttribute('aria-selected', String(active));
     });
-    if (changed) { this.$('m-list').innerHTML = '<p class="m-empty">Загружаем…</p>'; this.$('m-send-all').hidden = true; }
     this.loadList(true);
   },
 
   async loadList(reset) {
-    if (this.list.loading) return;
-    this.list.loading = true;
-    const view = this.list.view;
-    const offset = reset ? 0 : this.list.items.length;
+    const state = this.list;
+    if (state.loading || this.screen !== 'list') return;
+    state.loading = true;
+    const { view } = state;
+    const offset = reset ? 0 : state.items.length;
+    const current = () => this.screen === 'list' && this.list === state;
     const more = this.$('m-list-more');
+    more.disabled = true;
     try {
+      // Опрос и возврат из карточки обновляют все уже открытые страницы.
+      // Сервер возвращает не более 500 накладных за запрос.
+      const count = reset ? Math.max(this.PAGE, state.items.length) : this.PAGE;
+      const page = (start, size) => App.apiJson(`/invoices?limit=${Math.min(size, 500)}&offset=${start}${view === 'all' ? '' : `&view=${view}`}`);
       const [list, stats] = await Promise.all([
-        App.apiJson(`/invoices?limit=${this.PAGE}&offset=${offset}${view === 'all' ? '' : `&view=${view}`}`),
+        page(offset, count),
         reset ? App.apiJson('/invoices/stats') : Promise.resolve(null),
       ]);
-      if (this.screen !== 'list' || this.list.view !== view) return;
+      if (!current()) return;
+      const items = [...(list.data || [])];
+      while (reset && items.length < Math.min(count, Number(list.total))) {
+        const next = await page(offset + items.length, count - items.length);
+        if (!current()) return;
+        if (!next.data?.length) break;
+        items.push(...next.data);
+      }
+      const root = this.$('m-list');
+      const restore = ViewPosition.capture(root);
       if (stats) { this.stats = stats.data.workflow || {}; this.renderCounts(); }
-      this.list.items = reset ? (list.data || []) : this.list.items.concat(list.data || []);
+      this.list.items = reset ? items : state.items.concat(items);
       this.list.total = Number(list.total) || this.list.items.length;
       const empty = { all: 'Накладных пока нет. Снимите первую.', attention: 'Проверять нечего ✓', ready: 'Готовых к отправке нет.' }[view];
-      this.$('m-list').innerHTML = this.list.items.length ? this.list.items.map(inv => this.cardHtml(inv)).join('') : `<p class="m-empty">${empty}</p>`;
+      if (!reset && offset) root.insertAdjacentHTML('beforeend', items.map(inv => this.cardHtml(inv)).join(''));
+      else root.innerHTML = this.list.items.length ? this.list.items.map(inv => this.cardHtml(inv)).join('') : `<p class="m-empty">${empty}</p>`;
       more.hidden = this.list.items.length >= this.list.total;
       const sendAll = this.$('m-send-all');
       sendAll.hidden = !(view === 'ready' && this.list.total > 1);
       sendAll.textContent = `Отправить все в 1С (${this.list.total})`;
       this.$('m-fab').hidden = !sendAll.hidden;
+      restore();
       if (this.list.items.some(inv => MobileCore.isReading(inv))) this.schedulePoll();
     } catch (err) {
-      if (err.status !== 401 && this.screen === 'list') {
-        this.$('m-list').innerHTML = `<p class="m-empty">${navigator.onLine ? 'Не загрузилось.' : 'Нет интернета.'}</p>`;
+      if (err.status !== 401 && current()) {
+        const message = navigator.onLine ? 'Не удалось обновить список.' : 'Нет интернета.';
+        if (state.items.length) this.toast(message, 'amber');
+        else this.$('m-list').innerHTML = `<p class="m-empty">${message}</p>`;
       }
     } finally {
-      this.list.loading = false;
+      state.loading = false;
+      if (this.list === state) more.disabled = false;
     }
   },
 
@@ -788,23 +825,35 @@ const Mobile = {
   },
 
   async loadInvoice(id) {
+    if (this.screen !== 'invoice' || this.invoice?.id !== id) return;
+    const request = ++this.invoiceRequest;
+    const stale = () => request !== this.invoiceRequest || this.screen !== 'invoice' || this.invoice?.id !== id;
     try {
       const { data } = await App.apiJson(`/invoices/${id}`);
-      if (this.screen !== 'invoice' || !this.invoice || this.invoice.id !== id) return;
+      if (stale()) return;
       // Пока накладная читается, экран обновляется сам; если ничего не
       // поменялось — не перерисовываем, чтобы не закрыть фото и товары.
       const html = this.invoiceHtml(data, false);
       if (html !== this.invoiceHtmlShown) {
         const wasOpen = this.$('m-inv-more-btn')?.getAttribute('aria-expanded') === 'true';
-        this.revokePhotos();
-        this.$('m-invoice').innerHTML = this.invoiceHtml(data, wasOpen);
+        const root = this.$('m-invoice');
+        const restore = ViewPosition.capture(root);
+        const itemsOpen = root.querySelector('details')?.open;
+        const photos = this.$('m-photos');
+        root.innerHTML = this.invoiceHtml(data, wasOpen);
+        if (itemsOpen) root.querySelector('details').open = true;
+        if (photos && this.$('m-photos') && this.invoice.file_name === data.file_name) this.$('m-photos').replaceWith(photos);
+        else this.revokePhotos();
+        restore();
         this.invoiceHtmlShown = html;
       }
       this.invoice = data;
       if (MobileCore.isReading(data)) this.schedulePoll(5000);
     } catch (err) {
-      if (err.status === 401) return;
+      if (stale() || err.status === 401) return;
       if (err.status === 404 && err.body && err.body.merged_into) { this.replaceHash(`#/inv/${Number(err.body.merged_into)}`); return; }
+      if (this.invoiceHtmlShown && err.status !== 404) return this.toast('Не удалось обновить накладную.', 'amber');
+      this.invoiceHtmlShown = null;
       this.$('m-invoice').innerHTML = `<p class="m-empty">${err.status === 404 ? 'Накладная не найдена.' : navigator.onLine ? 'Не загрузилось.' : 'Нет интернета.'}</p>`;
     }
   },
@@ -824,7 +873,7 @@ const Mobile = {
     // хотя и в полном кабинете фото у неё нет (правило 32).
     const xml = String(inv.ocr_engine || '').startsWith('xml_') || String(inv.file_name || '').split(',').some(f => /\.xml$/i.test(f.trim()));
     const items = inv.items || [];
-    const itemsHtml = items.map(it => `<li class="m-item">
+    const itemsHtml = items.map(it => `<li class="m-item" data-scroll-key="${Number(it.id)}">
         <span class="m-item__name">${App.esc(it.mapped_name || it.original_name || '—')}</span>
         <span class="m-item__qty">${App.esc(this.qty(it.quantity))} ${App.esc(it.unit || '')}</span>
         <span class="m-item__sum">${App.esc(MobileCore.formatMoney(it.total))}</span>
@@ -886,7 +935,9 @@ const Mobile = {
       for (const photo of images) {
         const res = await App.api(`/invoices/${id}/photos/${encodeURIComponent(photo.filename)}`);
         if (!res.ok) continue;
-        const url = URL.createObjectURL(await res.blob());
+        const blob = await res.blob();
+        if (this.screen !== 'invoice' || this.invoice?.id !== id || !host.isConnected) return;
+        const url = URL.createObjectURL(blob);
         this.photoUrls.push(url);
         const img = document.createElement('img');
         img.src = url;

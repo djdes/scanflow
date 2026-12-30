@@ -1,10 +1,10 @@
-/* global App */
+/* global App, ViewPosition */
 const Operations = {
   data: null,
   channels: null,
   onec: null,
   activeTab: 'control',
-  loading: false,
+  request: 0,
   assistantMessages: [],
   onecSecret: null,
   onecImportFile: null,
@@ -31,27 +31,34 @@ const Operations = {
   },
 
   async load(force = false) {
-    if (this.loading) return;
     if (this.data && !force) { this.render(); return; }
-    this.loading = true;
+    const request = ++this.request;
     const content = document.getElementById('operations-content');
-    if (content) content.innerHTML = '<div class="empty-state">Собираем операционные данные…</div>';
+    if (content && !this.data) content.innerHTML = '<div class="empty-state">Собираем операционные данные…</div>';
     try {
       const [overview, channels] = await Promise.all([
         App.apiJson('/operations/overview'),
         App.apiJson('/inbound/status'),
       ]);
+      if (request !== this.request) return;
+      let onec = null;
+      if (overview.data.permissions?.manage) {
+        try { onec = (await App.apiJson('/onec/connections')).data; } catch { /* нет доступа */ }
+      }
+      if (request !== this.request) return;
+      const restore = ViewPosition.capture(content);
       this.data = overview.data;
       this.channels = channels.data;
-      if (this.data.permissions?.manage) {
-        try { this.onec = (await App.apiJson('/onec/connections')).data; } catch { this.onec = null; }
-      }
+      this.onec = onec;
+      const pending = new Set(this.data.approvals.filter(r => r.status === 'pending').map(r => r.id));
+      for (const id of this.selectedApprovals) if (!pending.has(id)) this.selectedApprovals.delete(id);
       this.renderKpis();
       this.render();
+      restore();
     } catch (error) {
+      if (request !== this.request) return;
+      if (this.data) return App.notify('Не удалось обновить операции: ' + error.message, 'error');
       if (content) content.innerHTML = `<div class="empty-state empty-state--error">${App.esc(error.message)}</div>`;
-    } finally {
-      this.loading = false;
     }
   },
 
@@ -73,8 +80,8 @@ const Operations = {
 
   // Открыть раздел: «Приём документов» и «Подключение 1С» живут во вкладках «Настроек».
   open(tab) {
-    this.activeTab = tab;
-    this.load().then(() => this.switchTab(tab));
+    this.switchTab(tab);
+    if (!this.data) this.load();
   },
 
   switchTab(tab, button) {
@@ -208,7 +215,7 @@ const Operations = {
       ? `<button class="btn btn-outline btn-sm" onclick="Operations.decideApproval(${row.id}, 'rejected')">Отклонить</button>
          <button class="btn btn-primary btn-sm" onclick="Operations.decideApproval(${row.id}, 'approved')">Одобрить</button>`
       : `<a class="btn btn-outline btn-sm" href="#/invoices/${row.invoice_id}">Открыть</a>`;
-    return `<div class="approval-card">
+    return `<div class="approval-card" data-scroll-key="approval-${row.id}">
       ${row.status === 'pending' && canManage ? `<input type="checkbox" aria-label="Выбрать согласование" ${this.selectedApprovals.has(row.id) ? 'checked' : ''} onchange="Operations.selectApproval(${row.id}, this.checked)">` : ''}
       <div><strong>${action} · №${App.esc(row.invoice_number || row.invoice_id)}</strong><small>${App.esc(row.supplier || '')} · ${this.money(row.total_sum)}</small>${error}</div>
       <div class="approval-card__actions">${actions}</div>
@@ -240,7 +247,7 @@ const Operations = {
       <article class="card operations-panel operations-panel--wide">
         <div class="operations-panel__head"><div><span class="operations-eyebrow">Сверка платежей</span><h3>Накладные, Сбер и банковские операции</h3></div><small>Автосопоставление объясняется суммой, ИНН, номером и датой</small></div>
         <div class="table-wrap"><table class="operations-table operations-table--stack"><thead><tr><th>Накладная</th><th>Поставщик</th><th>Срок и приоритет</th><th>Сумма</th><th>Платёж</th><th>Пауза</th></tr></thead><tbody>
-          ${rows.map(row => `<tr>
+          ${rows.map(row => `<tr data-scroll-key="payment-${row.invoice_id}">
             <td><a href="#/invoices/${row.invoice_id}"><strong>№${App.esc(row.invoice_number || row.invoice_id)}</strong></a><small>${App.esc(this.day(row.invoice_date))}</small></td>
             <td data-label="Поставщик">${App.esc(row.supplier || '—')}</td>
             <td data-label="Срок и приоритет"><input class="calendar-date" id="ops-due-${row.invoice_id}" type="date" value="${App.esc(row.due_date || '')}"><select id="ops-priority-${row.invoice_id}">${['low','normal','high','critical'].map(value => `<option value="${value}"${row.payment_priority === value ? ' selected' : ''}>${({ low: 'низкий', normal: 'обычный', high: 'высокий', critical: 'критичный' })[value]}</option>`).join('')}</select></td>
@@ -271,7 +278,7 @@ const Operations = {
       <article class="card operations-panel operations-panel--wide">
         <div class="operations-panel__head"><div><span class="operations-eyebrow">Рейтинг поставщиков</span><h3>Надёжность и качество документов</h3></div>${this.data.permissions?.manage ? '<button class="btn btn-outline btn-sm" onclick="Operations.verifyAllSuppliers()">Проверить реквизиты по ЕГРЮЛ</button>' : ''}</div>
         <div class="supplier-score-grid">${this.data.suppliers.map(row => `
-          <div class="supplier-score-card">
+          <div class="supplier-score-card" data-scroll-key="supplier-${App.esc(row.supplier_inn || row.supplier)}">
             <div class="supplier-score-card__head"><strong>${App.esc(row.supplier)}</strong><span class="supplier-score supplier-score--${row.score >= 80 ? 'good' : row.score >= 60 ? 'medium' : 'risk'}">${row.score}</span></div>
             <div class="supplier-score-card__meta"><span>${row.invoices} накл.</span><span>${this.money(row.total_spend)}</span><span>${row.verified ? 'Реквизиты проверены' : 'Нужна проверка'}</span></div>
             <div class="supplier-score-card__issues">Ошибки ${row.errors} · Расхождения ${row.mismatches} · Цены выше нормы ${row.elevated_prices} · Просрочки ${row.overdue}</div>
@@ -424,8 +431,8 @@ const Operations = {
     try {
       await App.apiJson(`/operations/approvals/${id}/decision`, { method: 'POST', body: { decision } });
       App.notify(decision === 'approved' ? 'Согласовано и отправлено на выполнение' : 'Запрос отклонён', 'success');
-      this.data = null; await this.load(true);
-    } catch (error) { App.notify(error.message, 'error'); this.data = null; await this.load(true); }
+      await this.load(true);
+    } catch (error) { App.notify(error.message, 'error'); await this.load(true); }
   },
 
 
@@ -442,7 +449,7 @@ const Operations = {
       const response = await App.apiJson('/operations/approval-batches/decision', { method: 'POST', body: { approval_ids: ids, decision } });
       const failed = response.data.results.filter(row => row.error);
       App.notify(failed.length ? `Решения сохранены, ошибок исполнения: ${failed.length}` : 'Групповое решение выполнено', failed.length ? 'error' : 'success');
-      this.selectedApprovals.clear(); this.data = null; await this.load(true);
+      this.selectedApprovals.clear(); await this.load(true);
     } catch (error) { App.notify(error.message, 'error'); }
   },
 
@@ -454,14 +461,14 @@ const Operations = {
         max_amount: document.getElementById('delegate-limit').value || null,
         valid_until: document.getElementById('delegate-until').value || null,
       } });
-      App.notify('Заместитель назначен', 'success'); this.data = null; await this.load(true);
+      App.notify('Заместитель назначен', 'success'); await this.load(true);
     } catch (error) { App.notify(error.message, 'error'); }
   },
 
   async revokeApprovalDelegate(id) {
     try {
       await App.apiJson(`/operations/approval-delegates/${id}`, { method: 'DELETE' });
-      App.notify('Делегирование отозвано', 'success'); this.data = null; await this.load(true);
+      App.notify('Делегирование отозвано', 'success'); await this.load(true);
     } catch (error) { App.notify(error.message, 'error'); }
   },
 
@@ -473,7 +480,7 @@ const Operations = {
     try {
       const response = await App.apiJson('/operations/bank-statement/import', { method: 'POST', body: form });
       App.notify(`Импортировано ${response.data.imported}, сопоставлено ${response.data.matched}, дубликатов ${response.data.skipped}`, 'success');
-      this.data = null; await this.load(true);
+      await this.load(true);
     } catch (error) { App.notify(error.message, 'error'); }
   },
 
@@ -484,7 +491,7 @@ const Operations = {
         payment_priority: document.getElementById(`ops-priority-${invoiceId}`)?.value || 'normal',
         payment_hold_reason: document.getElementById(`ops-hold-${invoiceId}`)?.value || null,
       } });
-      App.notify('План платежа сохранён', 'success'); this.data = null; await this.load(true);
+      App.notify('План платежа сохранён', 'success'); await this.load(true);
     } catch (error) { App.notify(error.message, 'error'); }
   },
 
@@ -496,7 +503,7 @@ const Operations = {
       const ok = response.data.results.filter(row => row.status === 'verified').length;
       const risk = response.data.results.filter(row => row.risk?.length).length;
       App.notify(`Проверено ${ok}; с отличиями ${risk}`, risk ? 'error' : 'success');
-      this.data = null; await this.load(true);
+      await this.load(true);
     } catch (error) { App.notify(error.message, 'error'); }
   },
 
@@ -665,8 +672,14 @@ const Operations = {
     } catch (error) {
       this.assistantMessages.push({ role: 'assistant', text: `Не удалось получить ответ: ${error.message}` });
     }
+    if (this.activeTab !== 'assistant') return;
+    const current = document.getElementById('operations-assistant-input');
+    const draft = current?.value;
+    const focused = document.activeElement === current;
     this.render();
-    document.getElementById('operations-assistant-input')?.focus();
+    const next = document.getElementById('operations-assistant-input');
+    if (draft) next.value = draft;
+    if (focused) next.focus({ preventScroll: true });
   },
 
   startVoice() {

@@ -286,16 +286,17 @@ const InvoiceCard = {
 
   /** Статус Сбера и платёж — для шага 3; блок оплаты рисует Sber.renderInvoiceSection. */
   async loadPayment(id) {
+    const invoice = this.inv;
     try {
       // Статус Сбера берём у модуля Sber (его обновляет страница подключения), свой — запасной.
       const st = window.Sber?.state?.status || this.sber || await App.apiJson('/sber/status');
       this.sber = st && typeof st === 'object' ? st : { connected: false };
       if (window.Sber?.state && !window.Sber.state.status) window.Sber.state.status = this.sber;
       const res = await App.apiJson(`/invoices/${id}/sber-status`);
-      if (!this.inv || this.inv.id !== id) return;
+      if (!this.inv || this.inv !== invoice || this.inv.id !== id) return;
       this.payment = res?.payment ?? null;
     } catch {
-      if (!this.inv || this.inv.id !== id) return;
+      if (!this.inv || this.inv !== invoice || this.inv.id !== id) return;
       this.payment = null;
     }
     // Шаг по умолчанию мог зависеть от платежа — пересчитать, если пользователь ещё не выбирал.
@@ -407,11 +408,11 @@ const InvoiceCard = {
     menu.style.top = `${(below ? r.bottom + 6 : Math.max(8, r.top - h - 6)) + window.scrollY}px`;
     anchor.setAttribute('aria-expanded', 'true');
     this._menu = { el: menu, anchor };
-    menu.querySelector('button')?.focus();
+    menu.querySelector('button')?.focus({ preventScroll: true });
     setTimeout(() => {
       this._menuOutside = (e) => { if (!menu.contains(e.target) && !anchor.contains(e.target)) this.closeMenu(); };
       this._menuKey = (e) => {
-        if (e.key === 'Escape') { this.closeMenu(); anchor.focus(); }
+        if (e.key === 'Escape') { this.closeMenu(); anchor.focus({ preventScroll: true }); }
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           const btns = [...menu.querySelectorAll('button')];
           const i = btns.indexOf(document.activeElement);

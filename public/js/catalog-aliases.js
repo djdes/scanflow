@@ -58,7 +58,7 @@ const CatalogAliases = {
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
     const navigate = () => { if (!busy) dialog.close(); };
     window.addEventListener('hashchange', navigate);
-    dialog.addEventListener('close', () => { window.removeEventListener('hashchange', navigate); dialog.remove(); if (focus?.isConnected) focus.focus(); }, { once: true });
+    dialog.addEventListener('close', () => { window.removeEventListener('hashchange', navigate); dialog.remove(); if (focus?.isConnected) focus.focus({ preventScroll: true }); }, { once: true });
     dialog.showModal(); dialog.querySelectorAll('form button, textarea').forEach(element => { element.disabled = true; });
     try {
       const result = await App.apiJson(`/nomenclature/${encodeURIComponent(guid)}/aliases`);

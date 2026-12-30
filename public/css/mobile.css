@@ -758,6 +758,7 @@ html[data-text] .m-back:not([hidden]) ~ .m-brand span { display: none; }
 /* ── Всплывашка ────────────────────────────────────────────────────── */
 .m-toast {
   position: fixed;
+  pointer-events: none;
   left: max(16px, env(safe-area-inset-left));
   right: max(16px, env(safe-area-inset-right));
   bottom: calc(20px + env(safe-area-inset-bottom));

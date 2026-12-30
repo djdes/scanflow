@@ -1,20 +1,23 @@
-/* global App, IntegrationsLog, InvoicePhotoViewer, Invoices */
+/* global App, IntegrationsLog, InvoicePhotoViewer, Invoices, ViewPosition */
 // Журнал интеграций простыми словами: «Отправлена в 1С накладная №…», «1С провела
 // накладную №… → Приходная накладная 2644». Номер накладной открывает её скан.
 // Опросы очереди 1С в список не попадают (их сотни) — связь видна в карточке сверху.
 const IntegrationsLog = {
   filter: '',
+  request: 0,
   _events: new Map(),
 
   _LABELS: { '1c': '1С', sber: 'Сбербанк', webhook: 'Webhook', nomenclature: 'Справочник 1С' },
 
   async load() {
+    const request = ++this.request;
     this._renderFilters();
     const tbody = document.getElementById('intlog-tbody');
-    if (tbody) tbody.innerHTML = '';
     try {
       const url = '/integrations/log?limit=150' + (this.filter ? `&integration=${this.filter}` : '');
       const { data, onec_last_poll_at } = await App.apiJson(url);
+      if (request !== this.request) return;
+      const restore = ViewPosition.capture(tbody);
       this._renderOnecStatus(onec_last_poll_at);
       if (!tbody) return;
       this._events = new Map((data || []).map(ev => [ev.id, ev]));
@@ -29,12 +32,14 @@ const IntegrationsLog = {
         day = d;
         const { icon, html, error } = this._describe(ev);
         const card = ev.invoice_id ? ` <a href="#/invoices/${ev.invoice_id}" class="intlog-card" title="Карточка накладной">карточка →</a>` : '';
-        return `${head}<tr class="intlog-row${error ? ' intlog-row--error' : ''}">
+        return `${head}<tr class="intlog-row${error ? ' intlog-row--error' : ''}" data-scroll-key="${App.esc(ev.id)}">
           <td data-label="Время" class="intlog-time">${App.esc(this._time(ev.ts))}</td>
           <td data-label="Что произошло"><span class="intlog-icon" aria-hidden="true">${icon}</span>${html}${card}</td>
         </tr>`;
       }).join('');
+      restore();
     } catch (e) {
+      if (request !== this.request) return;
       console.error('Failed to load integration log', e);
       App.notify('Ошибка загрузки журнала: ' + (e.message || e), 'error');
     }

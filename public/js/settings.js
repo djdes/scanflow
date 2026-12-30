@@ -1,4 +1,4 @@
-/* global App, Settings */
+/* global App, Settings, ViewPosition */
 const Settings = {
   loaded: false,
   /** Режим из настроек: сохраняем его как есть — смена режима только кнопкой «Перейти на GPT». */
@@ -227,6 +227,7 @@ const Settings = {
     if (!host) return;
     try {
       const res = await App.api('/users');
+      if (res.status >= 500) throw new Error(App.httpErrorText(res.status));
       if (!res.ok) { host.innerHTML = ''; return; }
       const { data } = await res.json();
       this._usersCache = Array.isArray(data) ? data : [];
@@ -250,7 +251,7 @@ const Settings = {
           ? `<div class="muted" style="font-size:0.75rem">до ${esc(App.formatDate(u.tariff_expires_at))}</div>`
           : '';
         return `
-        <tr style="${u.is_blocked ? 'opacity:0.65' : ''}">
+        <tr data-scroll-key="${Number(u.id)}" style="${u.is_blocked ? 'opacity:0.65' : ''}">
           <td>${Number(u.id)}</td>
           <td>
             <div><strong>${esc(u.username)}</strong></div>
@@ -280,6 +281,7 @@ const Settings = {
           </td>
         </tr>`;
       }).join('');
+      const restore = ViewPosition.capture(host);
       host.innerHTML = `
         <div class="card" style="margin-top:24px">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px">
@@ -307,8 +309,9 @@ const Settings = {
           </div>
         </div>
         <div id="superadmin-user-modal" class="modal-overlay" style="display:none"></div>`;
+      restore();
     } catch (e) {
-      host.innerHTML = '';
+      App.notify('Не удалось обновить список пользователей', 'error');
       console.error('Failed to load users', e);
     }
   },
@@ -535,6 +538,7 @@ const Settings = {
     if (!host) return;
     try {
       const res = await App.api('/users/companies');
+      if (res.status >= 500) throw new Error(App.httpErrorText(res.status));
       if (!res.ok) { host.innerHTML = ''; return; }
       const { data } = await res.json();
       const esc = (s) => App.esc(String(s ?? ''));
@@ -543,7 +547,7 @@ const Settings = {
       const rows = (data || []).map((c) => {
         const stalled = c.last_sent_at && c.sent_7d === 0 && c.invoices_7d > 0 && c.queue_count > 0;
         return `
-        <tr>
+        <tr data-scroll-key="${Number(c.owner_user_id)}">
           <td>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <strong>${esc(c.username || ('#' + c.owner_user_id))}</strong>
@@ -559,6 +563,7 @@ const Settings = {
           <td>${c.sber_connected ? '✓' : '—'}</td>
         </tr>`;
       }).join('');
+      const restore = ViewPosition.capture(host);
       host.innerHTML = `
         <div class="card" style="margin-top:24px">
           <h3 style="margin-bottom:6px">Компании</h3>
@@ -570,8 +575,9 @@ const Settings = {
             </table>
           </div>
         </div>`;
+      restore();
     } catch (e) {
-      host.innerHTML = '';
+      App.notify('Не удалось обновить список компаний', 'error');
       console.error('Failed to load companies', e);
     }
   },
@@ -830,6 +836,7 @@ const Settings = {
     const runBtn = document.getElementById('golden-run-btn');
     if (runBtn && !runBtn.classList.contains('is-busy')) runBtn.disabled = !!(payload && payload.active_run_id);
 
+    const restore = ViewPosition.capture(host);
     host.innerHTML = runs.length
       ? `<div class="table-wrap"><table>
           <thead><tr><th>№</th><th>Запущен</th><th>Статус</th><th>Модель</th><th>Накладные</th><th>Шапка</th><th>Строки</th><th>Не совпало</th><th></th></tr></thead>
@@ -837,6 +844,7 @@ const Settings = {
         </table></div>`
       : '<div class="field-hint">Прогонов ещё не было.</div>';
 
+    restore();
     const running = runs.some(r => r.status === 'running');
     const shown = runs.find(r => r.id === this._goldenShownRun);
     if (shown) this._goldenShowRun(shown.id);
@@ -859,7 +867,7 @@ const Settings = {
     const items = s.items_total ? `${s.items_ok}/${s.items_total} · ${this._goldenPct(s.items_accuracy)}` : '—';
     const failures = Object.entries(s.field_failures || {})
       .map(([k, n]) => `${this._goldenFieldLabel(k)} ×${n}`).join(', ');
-    return `<tr>
+    return `<tr data-scroll-key="${Number(r.id)}">
       <td>${Number(r.id)}</td>
       <td>${App.esc(App.formatDateTime(r.started_at))}</td>
       <td>${status}</td>
@@ -880,6 +888,8 @@ const Settings = {
     try {
       ({ data: run } = await App.apiJson(`/golden/runs/${Number(id)}`));
     } catch (e) {
+      if (this._goldenShownRun !== Number(id)) return;
+      if (host.dataset.run === String(id)) return App.notify('Не удалось обновить результаты прогона', 'error');
       host.innerHTML = `<div class="field-hint">${App.esc(e.message || 'Не удалось загрузить прогон')}</div>`;
       return;
     }
@@ -887,6 +897,8 @@ const Settings = {
     const s = run.summary || {};
     const results = Array.isArray(run.results) ? run.results : [];
     const took = run.finished_at ? `, ${App.formatDuration(run.started_at, run.finished_at)}` : '';
+    const restore = ViewPosition.capture(host);
+    host.dataset.run = String(id);
     host.innerHTML = `
       <h4 style="margin:0 0 8px">Прогон №${Number(run.id)} · ${App.esc(run.model || '')} · ${App.esc(App.formatDateTime(run.started_at))}${App.esc(took)}</h4>
       ${s.error ? `<div class="field-hint" style="color:#991b1b;margin-bottom:8px">${App.esc(s.error)}</div>` : ''}
@@ -896,6 +908,7 @@ const Settings = {
             <tbody>${results.map(r => this._goldenResultRow(r)).join('')}</tbody>
           </table></div>`
         : '<div class="field-hint">Результатов пока нет.</div>'}`;
+    restore();
   },
 
   _goldenResultRow(r) {
@@ -919,7 +932,7 @@ const Settings = {
     const verdict = r.status === 'ok'
       ? '<span class="badge badge-sent">совпало</span>'
       : '<span class="badge badge-error">расхождения</span>';
-    return `<tr>
+    return `<tr data-scroll-key="${id}">
       <td>${title}</td>
       <td>${verdict}</td>
       <td style="white-space:nowrap">${Number(cs.header_ok) || 0}/${Number(cs.header_total) || 0}</td>

@@ -1,4 +1,4 @@
-/* global App, Invoices */
+/* global App, Invoices, InvoiceCard */
 const Sber = {
   state: { status: null },
 
@@ -387,7 +387,7 @@ const Sber = {
       return;
     }
     // Пока ждали ответы, могли перейти к другой накладной (стрелки ←/→) — не рисовать чужую форму.
-    const stale = () => window.Invoices && Invoices._currentInvoiceId !== id;
+    const stale = () => Invoices._currentInvoiceId !== id || InvoiceCard.inv !== invoice;
     const status = this.state.status || (await (await App.api('/sber/status')).json());
     this.state.status = status;
     if (stale()) return;
@@ -426,6 +426,7 @@ const Sber = {
     }
     const preview = await this._loadPreview(id);
     if (stale()) return;
+    this.state.preview = preview;
     const failed = payment && payment.status === 'failed'
       ? this._payLine('red', 'Платёжка не создалась', App.esc(payment.error_message || 'Банк вернул ошибку — попробуйте ещё раз.'))
       : '';
@@ -449,10 +450,8 @@ const Sber = {
   async _loadPreview(invoiceId) {
     try {
       const { data } = await App.apiJson(`/invoices/${invoiceId}/sber-preview`);
-      this.state.preview = { invoiceId, ...data };
-      return this.state.preview;
+      return { invoiceId, ...data };
     } catch {
-      this.state.preview = null;
       return null;
     }
   },
@@ -540,7 +539,10 @@ const Sber = {
     const previous = this.state.preview;
     if (field && previous && field.value === previous.purpose) {
       const updated = await this._loadPreview(previous.invoiceId);
-      if (updated && field.value === previous.purpose) field.value = updated.purpose;
+      if (updated && field.isConnected && this.state.preview === previous) {
+        this.state.preview = updated;
+        if (field.value === previous.purpose) field.value = updated.purpose;
+      }
     }
     App.notify('Шаблон сохранён', 'success');
   },

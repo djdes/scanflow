@@ -1,4 +1,4 @@
-/* global App, OnecCatalog, NewItems */
+/* global App, OnecCatalog, NewItems, ViewPosition */
 // «Новые товары» (пакет v2, п.12). Строки неотправленных накладных без позиции
 // 1С, сгруппированные по товару (ключ названия: регистр, порядок слов, «1/12»,
 // скобки не важны). По группе — одно решение сразу на все строки:
@@ -20,24 +20,31 @@ const NewItems = {
   parentFrom: null,  // «Создать»: группа как у позиции { name|null, parent_guid }
   draft: null,       // «Создать»: черновик формы { name, unit }
   _bound: false,
+  _request: 0,
 
   async load() {
     this._bind();
     const list = document.getElementById('new-items-list');
     if (!list) return;
-    if (!this.groups.length) list.innerHTML = '<div class="card"><div class="empty-state"><div>Загрузка…</div></div></div>';
-    await OnecCatalog.load();
+    const request = ++this._request;
+    if (!list.childElementCount) list.innerHTML = '<div class="card"><div class="empty-state"><div>Загрузка…</div></div></div>';
     try {
+      await OnecCatalog.load();
       const body = await App.apiJson('/new-items');
+      if (request !== this._request) return;
       this.groups = Array.isArray(body.data) ? body.data : [];
       this.waiting = Array.isArray(body.waiting) ? body.waiting : [];
     } catch (e) {
+      if (request !== this._request) return;
+      if (this.groups.length) return App.notify('Не удалось обновить новые товары', 'error');
       list.innerHTML = `<div class="card">Не удалось загрузить список: ${App.esc(e.message)}</div>`;
       return;
     }
     // Открытая форма остаётся, если её группа ещё есть.
     if (this.open && !this.groups.some(g => g.name_key === this.open.key)) this._resetForm();
+    const restore = ViewPosition.capture(list);
     this.renderList();
+    restore();
   },
 
   // ─── Отрисовка ─────────────────────────────────────────────────────────────
@@ -130,7 +137,7 @@ const NewItems = {
     const req = g.request;
     const createLabel = req && req.status === 'pending' ? 'Изменить заявку' : 'Создать в 1С';
     return `
-      <tr class="ni-row${isOpen ? ' is-open' : ''}">
+      <tr class="ni-row${isOpen ? ' is-open' : ''}" data-scroll-key="${esc(g.name_key)}">
         <td data-label="Товар">${nameCell}</td>
         <td data-label="Где встречается"><span class="ni-cell">${this._where(Number(g.lines) || 0, (g.invoices || []).length)}</span></td>
         <td data-label="Единица"><div class="ni-cell">${esc(g.unit || '—')}${priceLine}</div></td>

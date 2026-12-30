@@ -1,12 +1,13 @@
-/* global App, SberModal */
+/* global App, SberModal, ViewPosition */
 const Suppliers = {
   state: { items: [], q: '', _searchTimer: null },
   // Карточка, для которой открыто окно «Объединить с…».
   _mergeSource: null,
+  _request: 0,
 
   async load() {
-    await this.refresh();
     this.bindUi();
+    await this.refresh();
   },
 
   bindUi() {
@@ -213,12 +214,19 @@ const Suppliers = {
   },
 
   async refresh() {
+    const request = ++this._request;
     const params = new URLSearchParams();
     if (this.state.q) params.set('q', this.state.q);
-    const res = await App.api('/suppliers?' + params);
-    const { suppliers } = await res.json();
-    this.state.items = suppliers;
-    this.render();
+    try {
+      const { suppliers } = await App.apiJson('/suppliers?' + params);
+      if (request !== this._request) return;
+      const restore = ViewPosition.capture(document.getElementById('suppliers-table-wrap'));
+      this.state.items = suppliers;
+      this.render();
+      restore();
+    } catch (e) {
+      if (request === this._request) App.notify('Не удалось обновить поставщиков: ' + e.message, 'error');
+    }
   },
 
   render() {
@@ -234,7 +242,7 @@ const Suppliers = {
     // «Объединить с…» имеет смысл, только когда в списке есть вторая карточка.
     const canMerge = this.state.items.length > 1;
     const rows = this.state.items.map(s => `
-      <tr>
+      <tr data-scroll-key="${App.esc(s.inn)}">
         <td data-label="ИНН / КПП"><div class="sup-cell">${App.esc(s.inn)}${s.inn_valid === false ? ` ${this._badInnBadge()}` : ''}${s.kpp ? `<div class="sup-sub">КПП ${App.esc(s.kpp)}</div>` : ''}</div></td>
         <td data-label="Название" class="sup-name">${App.esc(s.name)}</td>
         <td data-label="Счёт / БИК"><div class="sup-cell"><span class="sup-num">${App.esc(s.account || '—')}</span><div class="sup-sub">БИК ${App.esc(s.bank_bic || '—')}</div></div></td>

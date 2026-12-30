@@ -1,4 +1,4 @@
-/* global App, Upload */
+/* global App, Upload, ViewPosition */
 // Объединённый загрузчик: камера + drag-drop + browse + IndexedDB persistence
 // + per-item retry + Wake Lock + per-item progress bar.
 // Все entry-points идут через addFile() — один пайплайн на все случаи.
@@ -982,9 +982,9 @@ const Upload = {
   },
 
   /** Одна строка списка — общая для загрузок этой вкладки и очереди на сервере. */
-  rowHtml({ thumb, name, tone, label, meta, detail, side, extra }) {
+  rowHtml({ key, thumb, name, tone, label, meta, detail, side, extra }) {
     const esc = (s) => App.esc(s);
-    return `<div class="upload-row is-${tone}">
+    return `<div class="upload-row is-${tone}" data-scroll-key="${esc(key)}">
       ${thumb}
       <div class="upload-row__main">
         <div class="upload-row__name" title="${esc(name)}">${esc(name)}</div>
@@ -1026,6 +1026,7 @@ const Upload = {
       ? `<button class="btn btn-outline btn-sm upload-retry-all" onclick="Upload.retryAllErrors()">↻ Повторить все (${errorCount})</button>`
       : '';
 
+    const restore = ViewPosition.capture(container);
     container.innerHTML = retryAllBtn + items.map(h => {
       const view = this.statusView(h);
       const detail = [h.localWarning, view.detail].filter(Boolean).join('. ');
@@ -1058,8 +1059,9 @@ const Upload = {
         side = `<button class="btn btn-sm btn-outline" onclick="Upload.retry(${h.idx})">↻ Повторить</button>
           <button class="btn btn-sm btn-outline" onclick="Upload.remove(${h.idx})">Удалить</button>`;
       }
-      return this.rowHtml({ thumb: this.fileThumb(h.name, h.url), name: h.name, tone: view.tone, label: view.label, detail, side, extra });
+      return this.rowHtml({ key: h.idx, thumb: this.fileThumb(h.name, h.url), name: h.name, tone: view.tone, label: view.label, detail, side, extra });
     }).join('');
+    restore();
   },
 };
 

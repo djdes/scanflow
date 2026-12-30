@@ -1,4 +1,4 @@
-/* global App, SfI18n */
+/* global App, SfI18n, ViewPosition */
 /* Админка языков и переводов ScanFlow (#/translations) — по аналогии с WeSetup. */
 (function () {
   'use strict';
@@ -23,6 +23,7 @@
   var state = {
     wired: false,
     loading: false,
+    listRequest: 0,
     actor: { canEditTranslations: false, canManageLanguages: false },
     languages: [],
     hidden: [],
@@ -186,7 +187,8 @@
   }
 
   async function fetchList(silent) {
-    if (!silent) {
+    var request = ++state.listRequest;
+    if (!silent && !state.rows.length) {
       state.loading = true;
       render();
     }
@@ -198,6 +200,7 @@
     sp.set('locales', state.view.locales.join(','));
     try {
       var data = await App.apiJson('/translations?' + sp.toString());
+      if (request !== state.listRequest) return;
       state.actor = data.actor || state.actor;
       state.languages = data.languages || [];
       window.SfI18n.updateOfferedLanguages(state.languages);
@@ -217,6 +220,7 @@
       }
       schedulePoll();
     } catch (err) {
+      if (request !== state.listRequest) return;
       if (err.status === 403) {
         App.notify(errText('forbidden'), 'error');
         App.navigate('#/settings');
@@ -224,8 +228,10 @@
         App.notify(err.message || errText('generic'), 'error');
       }
     } finally {
-      state.loading = false;
-      render();
+      if (request === state.listRequest) {
+        state.loading = false;
+        render();
+      }
     }
   }
 
@@ -918,7 +924,7 @@
             + textHtml + renderCellBadges(cell, draft) + '</button></td>';
         }).join('');
 
-        return '<tr><td class="tr-key-cell"><span class="tr-key-code">' + highlightHtml(row.key, state.view.query) + '</span></td>'
+        return '<tr data-scroll-key="' + esc(row.key) + '"><td class="tr-key-cell"><span class="tr-key-code">' + highlightHtml(row.key, state.view.query) + '</span></td>'
           + ruCell + targetCells + '</tr>';
       }).join('');
     }
@@ -1042,6 +1048,7 @@
     var activeEl = document.activeElement;
     var keepSearchFocus = activeEl && activeEl.id === 'tr-search-input';
     var selStart = keepSearchFocus ? activeEl.selectionStart : null;
+    var restore = ViewPosition.capture(root);
 
     root.innerHTML = '<div class="tr-root" data-no-translate>'
       + '<div class="tr-head"><h1>' + esc(tr('translationEditor.title')) + '</h1>'
@@ -1056,10 +1063,11 @@
       + renderConfirmModal()
       + '</div>';
 
+    restore();
     if (keepSearchFocus) {
       var nextSearch = document.getElementById('tr-search-input');
       if (nextSearch) {
-        nextSearch.focus();
+        nextSearch.focus({ preventScroll: true });
         if (selStart != null) try { nextSearch.setSelectionRange(selStart, selStart); } catch (e) { /* ignore */ }
       }
     }
@@ -1387,6 +1395,8 @@
     },
     leave() {
       state.active = false;
+      state.listRequest++;
+      state.loading = false;
       clearTimeout(state.searchTimer);
       clearTimeout(state.pollTimer);
     },
