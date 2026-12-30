@@ -1,6 +1,7 @@
 import type { ParsedInvoiceData } from './types';
 import { normalizeInvoiceNumber } from '../utils/invoiceNumber';
 import { removeVerifiedRepeatedRows } from './repeatedRows';
+import { bankNameForBik } from './supplierBank';
 
 const HEADER_FIELDS = [
   'invoice_type', 'invoice_number', 'invoice_date', 'supplier', 'supplier_inn',
@@ -50,6 +51,7 @@ export function mergeStructuredPageTextWithReport(text: string, pageCount: numbe
     const value = pages.map(p => p[field]).find(v => v != null && v !== '');
     if (value != null) Object.assign(merged, { [field]: value });
   }
+  merged.supplier_bank_name = pages.map(p => bankNameForBik(p, merged.supplier_bik)).find(Boolean);
   for (const page of pages) {
     if (typeof page.total_sum === 'number' && Number.isFinite(page.total_sum)) merged.total_sum = page.total_sum;
     if (typeof page.vat_sum === 'number' && Number.isFinite(page.vat_sum)) merged.vat_sum = page.vat_sum;

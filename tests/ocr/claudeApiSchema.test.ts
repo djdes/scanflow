@@ -96,7 +96,7 @@ describe('buildInvoiceSchema', () => {
 
   it('bank fields are optional (present only on счёт на оплату)', () => {
     const s = buildInvoiceSchema(false) as any;
-    for (const key of ['supplier_bik', 'supplier_account', 'supplier_corr_account', 'supplier_address']) {
+    for (const key of ['supplier_bik', 'supplier_bank_name', 'supplier_account', 'supplier_corr_account', 'supplier_address']) {
       expect(s.required).not.toContain(key);
       expect(s.properties[key].type).toBe('string');
     }

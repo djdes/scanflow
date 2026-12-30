@@ -5,6 +5,7 @@ import { config } from '../config';
 import { logger } from '../utils/logger';
 import { OcrManager } from '../ocr/ocrManager';
 import { parseInvoiceText } from '../parser/invoiceParser';
+import { bankNameForBik } from '../ocr/supplierBank';
 import { NomenclatureMapper } from '../mapping/nomenclatureMapper';
 import { invoiceRepo, DuplicateFileHashError, type Invoice } from '../database/repositories/invoiceRepo';
 import { getDb } from '../database/db';
@@ -530,6 +531,7 @@ export class FileWatcher {
       supplier_inn: parsed.supplier_inn,
       supplier_kpp: parsed.supplier_kpp,
       supplier_bik: parsed.supplier_bik,
+      supplier_bank_name: parsed.supplier_bank_name,
       supplier_account: parsed.supplier_account,
       supplier_corr_account: parsed.supplier_corr_account,
       supplier_address: parsed.supplier_address,
@@ -750,6 +752,7 @@ export class FileWatcher {
       invoice_number: target.invoice_number ? undefined : (parsed.invoice_number ?? undefined),
       invoice_date: target.invoice_date ? undefined : (parsed.invoice_date ?? undefined),
       supplier_inn: target.supplier_inn ? undefined : (parsed.supplier_inn ?? undefined),
+      supplier_bank_name: target.supplier_bank_name ? undefined : bankNameForBik(parsed, target.supplier_bik),
       total_sum: (parsed.total_sum != null && (target.total_sum == null || parsed.total_sum > target.total_sum))
         ? parsed.total_sum : undefined,
     });
@@ -1273,6 +1276,7 @@ export class FileWatcher {
                 invoice_type: unifiedParsed.invoice_type,
                 supplier_inn: unifiedParsed.supplier_inn,
                 supplier_kpp: unifiedParsed.supplier_kpp,
+                supplier_bank_name: existingInvoice.supplier_bank_name ? undefined : bankNameForBik(unifiedParsed, existingInvoice.supplier_bik),
                 ocr_engine: multiResult.engine,
                 raw_text: combinedText,
               });
@@ -1436,6 +1440,7 @@ export class FileWatcher {
           supplier_inn: parsed.supplier_inn,
           supplier_kpp: parsed.supplier_kpp,
           supplier_bik: parsed.supplier_bik,
+          supplier_bank_name: parsed.supplier_bank_name,
           supplier_account: parsed.supplier_account,
           supplier_corr_account: parsed.supplier_corr_account,
           supplier_address: parsed.supplier_address,
@@ -1919,6 +1924,7 @@ export class FileWatcher {
       supplier_inn: parsed.supplier_inn,
       supplier_kpp: parsed.supplier_kpp,
       supplier_bik: parsed.supplier_bik,
+      supplier_bank_name: parsed.supplier_bank_name,
       supplier_account: parsed.supplier_account,
       supplier_corr_account: parsed.supplier_corr_account,
       supplier_address: parsed.supplier_address,

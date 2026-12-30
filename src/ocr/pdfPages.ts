@@ -91,25 +91,39 @@ function loadPdfjs(): Promise<any> {
   return pdfjsPromise;
 }
 
-export async function pdfToImages(pdfPath: string, opts: { maxPages?: number; dpi?: number } = {}): Promise<PdfPages> {
-  const maxPages = Math.max(1, opts.maxPages ?? PDF_MAX_PAGES);
-  const scale = (opts.dpi ?? DEFAULT_DPI) / 72;
+async function openPdf(pdfPath: string) {
   const pdfjs = await loadPdfjs();
-  const { createCanvas } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
-
   const data = new Uint8Array(await fs.promises.readFile(pdfPath));
   // Шрифты из комплекта pdfjs — для PDF без встроенных шрифтов. Путь — с прямыми
   // слешами и «/» в конце, иначе pdfjs его не примет.
   const standardFontDataUrl = path.join(pdfjsDir(), 'standard_fonts').split(path.sep).join('/') + '/';
   const task = pdfjs.getDocument({ data, standardFontDataUrl, isEvalSupported: false, verbosity: 0 });
-  let doc: any;
   try {
-    doc = await task.promise;
+    return { task, doc: await task.promise };
   } catch (err) {
     await task.destroy?.().catch?.(() => {});
     throw new Error(`Не удалось открыть PDF: ${(err as Error).message}`);
   }
+}
 
+/** Текст шапки ранее загруженного PDF, без отрисовки и повторного вызова ИИ. */
+export async function readPdfFirstPageText(pdfPath: string): Promise<string> {
+  const { task, doc } = await openPdf(pdfPath);
+  try {
+    const page = await doc.getPage(1);
+    const { items } = await page.getTextContent();
+    return items.map((item: { str?: string; hasEOL?: boolean }) =>
+      (item.str ?? '') + (item.hasEOL ? '\n' : '')).join('');
+  } finally {
+    await task.destroy?.().catch?.(() => {});
+  }
+}
+
+export async function pdfToImages(pdfPath: string, opts: { maxPages?: number; dpi?: number } = {}): Promise<PdfPages> {
+  const maxPages = Math.max(1, opts.maxPages ?? PDF_MAX_PAGES);
+  const scale = (opts.dpi ?? DEFAULT_DPI) / 72;
+  const { createCanvas } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
+  const { task, doc } = await openPdf(pdfPath);
   const paths: string[] = [];
   const cleanup = () => {
     for (const p of paths) {

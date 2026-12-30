@@ -134,7 +134,7 @@ async function displaySupplier(inv: { supplier: string | null; supplier_inn: str
   try {
     const enriched = await enrichInvoiceWithSupplier({
       supplier: inv.supplier, supplier_inn: inv.supplier_inn, owner_user_id: inv.owner_user_id,
-      supplier_kpp: null, supplier_bik: null, supplier_account: null, supplier_corr_account: null, supplier_address: null,
+      supplier_kpp: null, supplier_bik: null, supplier_bank_name: null, supplier_account: null, supplier_corr_account: null, supplier_address: null,
     });
     return enriched.supplier;
   } catch {

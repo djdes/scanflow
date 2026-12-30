@@ -10,7 +10,8 @@
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { invoiceRepo } from '../../database/repositories/invoiceRepo';
+import { invoiceRepo, type Invoice } from '../../database/repositories/invoiceRepo';
+import { bankNameForBik, normalizeBankName } from '../../ocr/supplierBank';
 import { recognitionJobRepo } from '../../database/repositories/recognitionJobRepo';
 import { kickRecognitionQueue } from '../../services/recognitionQueue';
 import { supplierExtractJobRepo } from '../../database/repositories/supplierExtractJobRepo';
@@ -333,7 +334,7 @@ router.post('/supplier-result/:jobId', async (req: Request, res: Response) => {
     bank_bic: d.bank_bic ?? null,
     account: d.account ?? null,
     bank_corr_account: d.bank_corr_account ?? null,
-    bank_name: d.bank_name ?? null,
+    bank_name: normalizeBankName(d.bank_name),
     address: d.address ?? null,
   };
   await supplierExtractJobRepo.setResult(id, JSON.stringify(extracted));
@@ -361,8 +362,8 @@ interface DispatcherResultBody {
 async function findMultiPageTarget(
   currentInvoiceId: number,
   parsed: ParsedInvoiceData,
-): Promise<{ id: number; invoice_number: string | null; supplier: string | null; total_sum: number | null; vat_sum: number | null } | null> {
-  let candidate: Awaited<ReturnType<typeof invoiceRepo.findRecentByNumber>> | null = null;
+): Promise<Invoice | null> {
+  let candidate: Invoice | null = null;
   // Страницы одной накладной — всегда одной компании (правило 19).
   const owner = (await invoiceRepo.getById(currentInvoiceId))?.owner_user_id ?? null;
   // A) match by invoice_number (within last 10 min)
@@ -513,7 +514,7 @@ router.post('/result/:invoiceId', async (req: Request, res: Response) => {
   // arrives full of U+FFFD (Unicode replacement char). Silently storing
   // ◇◇◇◇ in supplier/name is worse than failing loud — refuse.
   const FFFD = '\uFFFD';
-  const checkFields = [data.supplier, data.supplier_address, data.invoice_type, ...data.items.map(i => i?.name ?? '')];
+  const checkFields = [data.supplier, data.supplier_bank_name, data.supplier_address, data.invoice_type, ...data.items.map(i => i?.name ?? '')];
   const totalFFFD = checkFields.reduce((acc, v) => acc + (typeof v === 'string' ? (v.match(new RegExp(FFFD, 'g')) || []).length : 0), 0);
   if (totalFFFD >= 5) {
     logger.warn('dispatcher result: payload looks encoding-broken (≥5 U+FFFD chars) — token preserved for retry', { invoiceId: id, totalFFFD });
@@ -536,6 +537,7 @@ router.post('/result/:invoiceId', async (req: Request, res: Response) => {
       await invoiceRepo.updateInvoiceData(targetInvoiceId, {
         invoice_number: mergeTarget.invoice_number ? undefined : (data.invoice_number ?? undefined),
         supplier: mergeTarget.supplier ? undefined : await resolveSupplier(data.supplier, data.supplier_inn, row.owner_user_id),
+        supplier_bank_name: mergeTarget.supplier_bank_name ? undefined : bankNameForBik(data, mergeTarget.supplier_bik),
         total_sum: data.total_sum ?? undefined,
         vat_sum: data.vat_sum ?? undefined,
       });
@@ -548,6 +550,7 @@ router.post('/result/:invoiceId', async (req: Request, res: Response) => {
         supplier_inn: data.supplier_inn ?? undefined,
         supplier_kpp: data.supplier_kpp ?? undefined,
         supplier_bik: data.supplier_bik ?? undefined,
+        supplier_bank_name: data.supplier_bank_name ?? undefined,
         supplier_account: data.supplier_account ?? undefined,
         supplier_corr_account: data.supplier_corr_account ?? undefined,
         supplier_address: data.supplier_address ?? undefined,

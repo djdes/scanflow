@@ -65,7 +65,7 @@ export function buildSupplierPrompt(): string {
   "bank_bic": "БИК банка получателя, 9 цифр, иначе null",
   "account": "расчётный счёт получателя, 20 цифр, иначе null",
   "bank_corr_account": "корреспондентский счёт банка, 20 цифр, иначе null",
-  "bank_name": "наименование банка, иначе null",
+  "bank_name": "полное название банка получателя вместе с отделением или филиалом, в том числе из строки перед БИК, иначе null",
   "address": "юридический адрес, иначе null"
 }
 
@@ -128,6 +128,8 @@ ${lines}`;
    • "ИНН/КПП продавца", "ИНН поставщика" → supplier_inn (первые 10 или 12 цифр до "/")
    • После "/" в "ИНН/КПП продавца" → supplier_kpp (9 цифр; у ИП КПП отсутствует — оставь null)
    • Для "счёт на оплату": ищи также БИК банка, р/сч, к/сч, адрес поставщика.
+   • supplier_bank_name — полное название банка получателя (продавца), включая отделение или филиал.
+     Оно бывает отдельной строкой перед БИК. Не бери банк покупателя и не угадывай по БИК.
 
 2) ТАБЛИЦА ТОВАРОВ. Структура колонок для ТОРГ-12/УПД (слева-направо):
    │  1  │ 1a     │ 1б │ 2   │ 3       │ 4     │ 5        │ 6  │ 7     │ 8       │ 9           │ 10 │ 11  │
@@ -221,7 +223,7 @@ ${lines}`;
 ФОРМАТ ОТВЕТА (строго этот JSON, никаких markdown-ограждений)
 ================================================================
 
-{"invoice_type":"счет_на_оплату|торг_12|упд|счет_фактура|акт|кассовый_чек|авансовый_отчет|прочее","invoice_number":"...","invoice_date":"YYYY-MM-DD","supplier":"...","supplier_inn":"...","supplier_kpp":"...","supplier_bik":"...","supplier_account":"...","supplier_corr_account":"...","supplier_address":"...","total_sum":число,"vat_sum":число,"items":[{"name":"...","quantity":число,"unit":"шт|кг|л|уп","price":число,"total":число,"vat_rate":число,"row_no":число,"pack_size":число_или_null${catalogBlock ? ',"catalog_idx":номер_или_null' : ''}}]}
+{"invoice_type":"счет_на_оплату|торг_12|упд|счет_фактура|акт|кассовый_чек|авансовый_отчет|прочее","invoice_number":"...","invoice_date":"YYYY-MM-DD","supplier":"...","supplier_inn":"...","supplier_kpp":"...","supplier_bik":"...","supplier_bank_name":"...","supplier_account":"...","supplier_corr_account":"...","supplier_address":"...","total_sum":число,"vat_sum":число,"items":[{"name":"...","quantity":число,"unit":"шт|кг|л|уп","price":число,"total":число,"vat_rate":число,"row_no":число,"pack_size":число_или_null${catalogBlock ? ',"catalog_idx":номер_или_null' : ''}}]}
 
 Все незаполненные поля ставь null. Числа — с точкой (30.60). Никогда не оборачивай JSON в три обратные кавычки.${catalogBlock}`;
 }
@@ -273,7 +275,7 @@ import type { AiImageType, AiInput, AiTarget } from '../ai/types';
 const modelTag = (target: AiTarget) => (target.engine === 'gpt' ? 'GPT' : 'Claude API');
 
 /** Картинка страницы для запроса: предобработка + base64. */
-async function imageInput(imagePath: string): Promise<AiInput> {
+export async function imageInput(imagePath: string): Promise<AiInput> {
   const { data, mediaType } = await encodeImageForApi(imagePath);
   return { type: 'image', mediaType, data };
 }
@@ -317,6 +319,8 @@ const INVOICE_INSTRUCTIONS = `Ты эксперт по русским товар
 ================================================================
 
 1) ШАПКА (верх страницы, до таблицы товаров):
+   • Определи invoice_type по заголовку. «Счёт на оплату» → счет_на_оплату, «Счёт-фактура» →
+     счет_фактура, «Товарная накладная» → торг_12, «УПД» → упд, «Акт выполненных работ» → акт.
    • "Счёт-фактура №", "УПД №", "Накладная №", "Счёт №" → invoice_number
      (обычно короткий: "261", "1/153468", "17-0048600").
    • "от DD месяца YYYY г." → invoice_date (строго YYYY-MM-DD).
@@ -330,6 +334,10 @@ const INVOICE_INSTRUCTIONS = `Ты эксперт по русским товар
    • После "/" в "ИНН/КПП продавца" → supplier_kpp (ровно 9 цифр; у ИП КПП нет — null).
    • Для "счёт на оплату" ищи также supplier_bik, supplier_account (р/сч),
      supplier_corr_account (к/сч), supplier_address.
+   • supplier_bank_name — перепиши полное название банка получателя (продавца), включая
+     филиал, отделение и его номер. Смотри «Банк получателя» и строку перед БИК
+     в реквизитах продавца, даже без подписи «Банк». Не бери банк покупателя,
+     не добавляй сам БИК или счета и не угадывай название по цифрам.
 
 2) ТАБЛИЦА ТОВАРОВ. Колонки ТОРГ-12/УПД (слева-направо):
    │ Код товара │ № п/п │ Код вида │ Ед.изм │ Кол-во │ Цена(тариф) │ Стоим. БЕЗ нал. │ НДС акц │ Ставка │ Сумма налога │ Стоимость С налогом │
@@ -476,7 +484,7 @@ export function buildSystemBlocks(catalog?: CatalogEntry[], memory?: string): st
  * ОБЯЗАНА их вернуть, значением или null — никакой комбинаторики подмножеств).
  * Опциональными (plain-тип, вне required, 0 unions) оставляем только редкие
  * банковские реквизиты — они есть лишь на «счёте на оплату». Итого 14–15 unions
- * и 4 опциональных поля — с запасом по обоим лимитам. null downstream = «нет
+ * и 5 опциональных полей — с запасом по обоим лимитам. null downstream = «нет
  * значения» (ParsedInvoiceData всё равно опционально типизирует эти поля).
  * Прочее: additionalProperties:false везде, без minimum/maxLength (валидация —
  * invoiceValidator), без рекурсии.
@@ -513,6 +521,7 @@ export function buildInvoiceSchema(withCatalogIdx: boolean): Record<string, unkn
       supplier_kpp: str,
       // Банковские реквизиты — опциональные (только на «счёте на оплату»), plain-тип.
       supplier_bik: { type: 'string' },
+      supplier_bank_name: { type: 'string' },
       supplier_account: { type: 'string' },
       supplier_corr_account: { type: 'string' },
       supplier_address: { type: 'string' },

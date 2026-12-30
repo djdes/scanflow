@@ -11,6 +11,9 @@ import { supplierExtractJobRepo } from '../../database/repositories/supplierExtr
 import { lookupPartyByInn, DadataNotConfiguredError } from '../../sber/dadata';
 import { analyzeImageWithClaudeApi } from '../../ocr/claudeApiAnalyzer';
 import { pdfToImages } from '../../ocr/pdfPages';
+import { normalizeBankName } from '../../ocr/supplierBank';
+import { readSupplierContract } from '../../ocr/supplierContract';
+import { confirmedContract, type ContractFields } from '../../services/supplierContract';
 import { resolveAiTarget } from '../../ai/engine';
 import { AiUnavailableError } from '../../ai/errors';
 import { dispatchSupplierExtract, DispatcherConfigError, DispatcherApiError } from '../../dispatcher/createTask';
@@ -67,7 +70,8 @@ const ACC_RE = /^[0-9]{20}$/;
 // два «одинаковых» поставщика. Новые карточки с такой опечаткой не сохраняем.
 const INN_CHECKSUM_ERROR = 'ИНН не проходит проверку контрольной суммы — проверьте цифры';
 
-interface SupplierBody {
+interface SupplierBody extends Partial<ContractFields> {
+  contract_confirmed?: boolean;
   inn?: string; name?: string; kpp?: string; account?: string;
   bank_bic?: string; bank_corr_account?: string; bank_name?: string;
   address?: string; verified?: number; source?: string; notes?: string;
@@ -117,6 +121,8 @@ router.post('/', async (req: Request, res: Response) => {
   const err = validateSupplier(req.body as SupplierBody);
   if (err) return res.status(400).json({ error: err });
   const body = req.body as Required<Pick<SupplierBody, 'inn' | 'name' | 'bank_bic'>> & SupplierBody;
+  const contract = confirmedContract(body);
+  if (typeof contract === 'string') return res.status(400).json({ error: contract });
   if (await supplierRepo.findByInn(body.inn, ownerOf(req))) {
     return res.status(409).json({ error: 'Поставщик с таким ИНН уже есть' });
   }
@@ -126,6 +132,7 @@ router.post('/', async (req: Request, res: Response) => {
     bank_corr_account: body.bank_corr_account ?? null,
     bank_name: body.bank_name ?? null, address: body.address ?? null,
     verified: 1, // ручное создание = подтверждено
+    ...contract,
     source: body.source ?? 'manual',
     notes: body.notes ?? null,
   }, ownerOf(req));
@@ -139,7 +146,9 @@ router.patch('/:inn', async (req: Request, res: Response) => {
   if (body.bank_bic && !BIC_RE.test(body.bank_bic)) return res.status(400).json({ error: 'БИК банка — 9 цифр' });
   if (body.account && !ACC_RE.test(body.account)) return res.status(400).json({ error: 'Расчётный счёт — 20 цифр' });
   if (body.bank_corr_account && !ACC_RE.test(body.bank_corr_account)) return res.status(400).json({ error: 'Корреспондентский счёт — 20 цифр' });
-  await supplierRepo.update((req.params.inn as string), ownerOf(req), body);
+  const contract = confirmedContract(body);
+  if (typeof contract === 'string') return res.status(400).json({ error: contract });
+  await supplierRepo.update((req.params.inn as string), ownerOf(req), { ...body, ...contract });
   return res.json({ supplier: await supplierRepo.findByInn((req.params.inn as string), ownerOf(req)) });
 });
 
@@ -165,6 +174,27 @@ router.post('/:inn/merge-into/:targetInn', async (req: Request, res: Response) =
   } catch (err) {
     if (err instanceof SupplierMergeError) return res.status(err.status).json({ error: err.message });
     throw err;
+  }
+});
+
+// В карточку попадут только подтверждённые поля при отдельном сохранении.
+router.post('/extract-contract', extractUpload.single('file'), async (req: Request, res: Response) => {
+  if (!req.file) return res.status(400).json({ error: 'Выберите PDF или фото договора' });
+  const file = req.file.path;
+  let pdf: Awaited<ReturnType<typeof pdfToImages>> | undefined;
+  try {
+    if (path.extname(file).toLowerCase() === '.pdf') pdf = await pdfToImages(file, { maxPages: 1 });
+    const extracted = await readSupplierContract(pdf?.paths[0] ?? file);
+    if (!extracted.contract_number && !extracted.contract_date) {
+      return res.status(422).json({ error: 'На первой странице не найдены номер и дата договора. Введите их вручную.' });
+    }
+    return res.json({ extracted });
+  } catch (err) {
+    if (err instanceof AiUnavailableError) return res.status(503).json({ error: err.text });
+    return res.status(422).json({ error: 'Не удалось прочитать договор. Введите реквизиты вручную.' });
+  } finally {
+    pdf?.cleanup();
+    await fs.promises.unlink(file).catch(() => logger.warn('Не удалось удалить временный файл договора'));
   }
 });
 
@@ -238,7 +268,7 @@ router.post('/extract-from-photo', extractUpload.single('file'), async (req: Req
         bank_corr_account: d.supplier_corr_account ?? null,
         address: d.supplier_address ?? null,
         kpp: null,
-        bank_name: null,
+        bank_name: normalizeBankName(d.supplier_bank_name),
       },
     });
   } catch (err) {

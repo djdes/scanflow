@@ -58,10 +58,17 @@ describe('mergeStructuredPageText', () => {
   });
 
   it('backfills missing headers and retains a printed zero VAT', () => {
-    const merged = mergeStructuredPageText(join({ items: first.items }, { ...last, supplier: 'Поставщик', vat_sum: 0 }), 2)!;
+    const merged = mergeStructuredPageText(join({ items: first.items }, { ...last, supplier: 'Поставщик', supplier_bank_name: 'АО «Банк»', vat_sum: 0 }), 2)!;
     expect(merged.supplier).toBe('Поставщик');
+    expect(merged.supplier_bank_name).toBe('АО «Банк»');
     expect(merged.invoice_number).toBe(last.invoice_number);
     expect(merged.vat_sum).toBe(0);
+  });
+
+  it('не соединяет БИК первой страницы с названием другого банка', () => {
+    const head = { ...first, supplier_bik: '043304609' };
+    const tail = { ...last, supplier_bik: '044525225', supplier_bank_name: 'Другой банк' };
+    expect(mergeStructuredPageText(join(head, tail), 2)?.supplier_bank_name).toBeUndefined();
   });
 
   it('leaves raw or mixed OCR text and malformed data to the text analyzer', () => {

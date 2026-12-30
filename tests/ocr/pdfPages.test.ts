@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { loadImage } from '@napi-rs/canvas';
-import { pdfToImages, isPdfPath, PDF_MAX_PAGE_PIXELS, PDF_MAX_PAGE_SIDE } from '../../src/ocr/pdfPages';
+import { pdfToImages, readPdfFirstPageText, isPdfPath, PDF_MAX_PAGE_PIXELS, PDF_MAX_PAGE_SIDE } from '../../src/ocr/pdfPages';
 
 /** Небольшой правильный PDF: страницы с текстом, таблица xref с точными смещениями. */
 function buildPdf(pageTexts: string[], mediaBox = '0 0 200 200'): Buffer {
@@ -37,6 +37,12 @@ beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-pdf-')); });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('pdfToImages', () => {
+  it('читает текст для реквизитов только с первой страницы и сохраняет строки', async () => {
+    const pdf = path.join(dir, 'bank.pdf');
+    fs.writeFileSync(pdf, buildPdf(['BANK) Tj 0 -30 Td (043304609', 'Other bank']));
+    expect((await readPdfFirstPageText(pdf)).trim()).toBe('BANK\n043304609');
+  });
+
   it('каждая страница — JPEG; cleanup удаляет файлы', async () => {
     const pdf = path.join(dir, 'two.pdf');
     fs.writeFileSync(pdf, buildPdf(['Page one', 'Page two']));

@@ -1,6 +1,7 @@
 import { getDb } from '../database/db';
 import { invoiceRepo, type Invoice } from '../database/repositories/invoiceRepo';
 import { mergeBlockedByNumber } from './mergeDecision';
+import { bankNameForBik } from '../ocr/supplierBank';
 import { isXmlInvoice } from '../xml';
 import { acquireRecognitionActivity } from './recognitionActivity';
 import { logEdit } from '../database/repositories/editLogRepo';
@@ -83,11 +84,13 @@ async function mergePages(sourceIds: number[], targetId: number, owner: number, 
       const files = [...new Set(ordered.flatMap(row => (row.file_name || '').split(',').map(v => v.trim()).filter(Boolean)))].join(',');
       const raw = ordered.map(row => row.raw_text).filter(Boolean).join('\n\n--- СТРАНИЦА ---\n\n');
       const header = (field: 'invoice_number' | 'invoice_date' | 'supplier' | 'supplier_inn') => ordered.find(row => row[field])?.[field] ?? null;
+      const bankName = ordered.map(row => bankNameForBik(row, target.supplier_bik)).find(Boolean);
       await db.prepare(`UPDATE invoices SET file_name = ?, raw_text = ?, total_sum = ?, pages_confirmed = 0,
         invoice_number = COALESCE(NULLIF(invoice_number, ''), ?), invoice_date = COALESCE(invoice_date, ?),
-        supplier = COALESCE(NULLIF(supplier, ''), ?), supplier_inn = COALESCE(NULLIF(supplier_inn, ''), ?)
+        supplier = COALESCE(NULLIF(supplier, ''), ?), supplier_inn = COALESCE(NULLIF(supplier_inn, ''), ?),
+        supplier_bank_name = COALESCE(NULLIF(supplier_bank_name, ''), ?)
         WHERE id = ?`).run(files, raw || null, Math.max(...ordered.map(row => Number(row.total_sum || 0))),
-          header('invoice_number'), header('invoice_date'), header('supplier'), header('supplier_inn'), targetId);
+          header('invoice_number'), header('invoice_date'), header('supplier'), header('supplier_inn'), bankName ?? null, targetId);
       if (options.selected) {
         await db.prepare(`UPDATE invoices SET attr_checked_number = 0, attr_checked_date = 0, attr_checked_supplier = 0,
           attr_checked_total = 0, attr_checked_vat = 0, attr_checked_vat_rate = 0 WHERE id = ?`).run(targetId);

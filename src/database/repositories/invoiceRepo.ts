@@ -13,6 +13,7 @@ import { attachNewItems, indexPendingRequests, type NewItemPayload } from '../..
 import { newItemRequestRepo } from './newItemRequestRepo';
 import { logger } from '../../utils/logger';
 import { incompleteInvoiceSql } from '../../ocr/invoiceCompleteness';
+import { normalizeBankName } from '../../ocr/supplierBank';
 import { normalizeInn } from '../../utils/inn';
 import { MAG_OWNER } from '../../mapping/purchaseCatalog';
 import { magPurchaseIssues, magPurchaseReview } from '../../services/magPurchaseReview';
@@ -145,6 +146,7 @@ export interface Invoice {
   supplier_inn: string | null;
   supplier_kpp: string | null;
   supplier_bik: string | null;
+  supplier_bank_name: string | null;
   supplier_account: string | null;
   supplier_corr_account: string | null;
   supplier_address: string | null;
@@ -258,6 +260,7 @@ export interface CreateInvoiceData {
   supplier_inn?: string;
   supplier_kpp?: string;
   supplier_bik?: string;
+  supplier_bank_name?: string;
   supplier_account?: string;
   supplier_corr_account?: string;
   supplier_address?: string;
@@ -399,8 +402,8 @@ export const invoiceRepo = {
     const db = getDb();
     try {
       const result = await db.prepare(`
-        INSERT INTO invoices (file_name, file_path, invoice_number, invoice_date, supplier, invoice_type, supplier_inn, supplier_kpp, supplier_bik, supplier_account, supplier_corr_account, supplier_address, total_sum, vat_sum, raw_text, ocr_engine, file_hash, upload_source, upload_user_agent, owner_user_id)
-        VALUES (:file_name, :file_path, :invoice_number, :invoice_date, :supplier, :invoice_type, :supplier_inn, :supplier_kpp, :supplier_bik, :supplier_account, :supplier_corr_account, :supplier_address, :total_sum, :vat_sum, :raw_text, :ocr_engine, :file_hash, :upload_source, :upload_user_agent, :owner_user_id)
+        INSERT INTO invoices (file_name, file_path, invoice_number, invoice_date, supplier, invoice_type, supplier_inn, supplier_kpp, supplier_bik, supplier_bank_name, supplier_account, supplier_corr_account, supplier_address, total_sum, vat_sum, raw_text, ocr_engine, file_hash, upload_source, upload_user_agent, owner_user_id)
+        VALUES (:file_name, :file_path, :invoice_number, :invoice_date, :supplier, :invoice_type, :supplier_inn, :supplier_kpp, :supplier_bik, :supplier_bank_name, :supplier_account, :supplier_corr_account, :supplier_address, :total_sum, :vat_sum, :raw_text, :ocr_engine, :file_hash, :upload_source, :upload_user_agent, :owner_user_id)
       `).run({
         file_name: data.file_name,
         file_path: data.file_path,
@@ -411,6 +414,7 @@ export const invoiceRepo = {
         supplier_inn: normalizeInn(data.supplier_inn),
         supplier_kpp: data.supplier_kpp ?? null,
         supplier_bik: data.supplier_bik ?? null,
+        supplier_bank_name: normalizeBankName(data.supplier_bank_name),
         supplier_account: data.supplier_account ?? null,
         supplier_corr_account: data.supplier_corr_account ?? null,
         supplier_address: data.supplier_address ?? null,
@@ -859,6 +863,13 @@ export const invoiceRepo = {
       values.supplier_inn = supplierInn;
     }
     if (data.supplier_kpp !== undefined) { fields.push('supplier_kpp = :supplier_kpp'); values.supplier_kpp = data.supplier_kpp; }
+    if (data.supplier_bank_name !== undefined) {
+      fields.push('supplier_bank_name = :supplier_bank_name');
+      values.supplier_bank_name = normalizeBankName(data.supplier_bank_name);
+    } else if (data.supplier_bik !== undefined) {
+      // При ручной смене БИК не оставляем название прежнего банка.
+      fields.push('supplier_bank_name = IF(supplier_bik <=> :supplier_bik, supplier_bank_name, NULL)');
+    }
     if (data.supplier_bik !== undefined) { fields.push('supplier_bik = :supplier_bik'); values.supplier_bik = data.supplier_bik; }
     if (data.supplier_account !== undefined) { fields.push('supplier_account = :supplier_account'); values.supplier_account = data.supplier_account; }
     if (data.supplier_corr_account !== undefined) { fields.push('supplier_corr_account = :supplier_corr_account'); values.supplier_corr_account = data.supplier_corr_account; }
