@@ -1,4 +1,4 @@
-/* global App, Invoices, Analytics */
+/* global App, Invoices, Analytics, ViewPosition */
 // Аналитика: «Качество поставщиков» (#/analytics/quality, п.7) и «Закупочные
 // цены» (#/analytics/prices, позиция — #/analytics/prices/<guid>, п.11).
 // Данные — /api/analytics/*, строго по компании вошедшего. Разметка строится из
@@ -183,9 +183,11 @@ const Analytics = {
     }
     if (seq !== this.quality.seq) return;
     list.classList.remove('an-is-loading');
+    const restore = ViewPosition.capture(list);
     this.quality.data = data;
     if (this.quality.open && !(data.suppliers || []).some(s => s.key === this.quality.open)) this.quality.open = null;
     this.renderQuality();
+    restore();
   },
 
   renderQuality() {
@@ -331,7 +333,7 @@ const Analytics = {
       this._metricCell('В 1С', t.sent, this.share(s.sent_share),
         s.median_days_to_1c != null ? `за ${this.days(s.median_days_to_1c)}` : 'ещё не отправляли'),
     ].join('');
-    return `<tr class="an-qrow${open ? ' is-open' : ''}">
+    return `<tr class="an-qrow${open ? ' is-open' : ''}" data-scroll-key="${this.esc(s.key)}">
       <td class="an-cell-name" data-label="Поставщик">
         <div class="an-cellv">
           <button type="button" class="an-link an-sname" data-action="toggle-supplier" data-i="${i}" aria-expanded="${open ? 'true' : 'false'}">${esc(s.name)}</button>
@@ -483,13 +485,14 @@ const Analytics = {
     const body = document.getElementById('an-prices-body');
     if (!body) return;
     const key = `${this.period}|${this.prices.q}`;
+    const seq = ++this.prices.seq;
     if (!force && this.prices.overview && this.prices.overviewKey === key && this._fresh(this.prices.overviewAt)) {
+      body.classList.remove('an-is-loading');
       this.renderOverview();
       return;
     }
     if (body.dataset.view === 'overview' && body.children.length) body.classList.add('an-is-loading');
     else body.innerHTML = this._loading();
-    const seq = ++this.prices.seq;
     const qs = new URLSearchParams({ days: String(this.period) });
     if (this.prices.q) qs.set('q', this.prices.q);
     let data;
@@ -507,7 +510,9 @@ const Analytics = {
     this.prices.overview = data;
     this.prices.overviewKey = key;
     this.prices.overviewAt = Date.now();
+    const restore = ViewPosition.capture(body, 'data-href');
     this.renderOverview();
+    restore();
   },
 
   renderOverview() {
@@ -656,14 +661,15 @@ const Analytics = {
     const body = document.getElementById('an-prices-body');
     if (!body) return;
     const key = `${guid}|${this.period}`;
+    const seq = ++this.prices.seq;
     if (this.prices.detail && this.prices.detailKey === key && this._fresh(this.prices.detailAt)) {
+      body.classList.remove('an-is-loading');
       this.renderDetail();
       return;
     }
     const sameItem = body.dataset.view === 'detail' && this.prices.detail && this.prices.detail.item.guid === guid;
     if (sameItem) body.classList.add('an-is-loading');
     else body.innerHTML = this._loading();
-    const seq = ++this.prices.seq;
     let data;
     try {
       ({ data } = await App.apiJson(`/analytics/prices/${encodeURIComponent(guid)}?days=${this.period}`));

@@ -1444,6 +1444,7 @@ details[open] summary { margin-bottom: 12px; }
 /* ========== Notifications / Toasts ========== */
 #notifications {
   position: fixed;
+  pointer-events: none;
   bottom: 24px;
   right: 24px;
   z-index: 9999;
@@ -1451,6 +1452,8 @@ details[open] summary { margin-bottom: 12px; }
   flex-direction: column;
   gap: 8px;
 }
+
+body:has(.ic-menu) #notifications { z-index: 1190; }
 
 .toast {
   background: var(--card);
@@ -6055,6 +6058,8 @@ button.ic-tag { cursor: pointer; }
 .inv-pill--amber { background: var(--warning-soft); color: #9a6a12; }
 .inv-pill--red { background: var(--error-soft); color: #b0332e; }
 .invoice-cell-stack .inv-pill-note { max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
+/* Оставляем место под подпись статуса оплаты, чтобы кнопка «⋯» не съезжала при отметке. */
+.invoice-cell-stack[data-payment] { min-height: calc(28px + 1rem); }
 
 @media (max-width: 640px) {
   .invoices-table th.col-state, .invoices-table td.col-state { width: auto; }

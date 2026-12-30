@@ -7,9 +7,8 @@ const Billing = {
     const container = document.getElementById('billing-content');
     if (!container) return;
     const requestId = ++this.requestId;
-    this.data = null;
     container.setAttribute('aria-busy', 'true');
-    container.innerHTML = '<div class="billing-loading" role="status"><span class="sr-only">Загружаем сведения об оплате</span><div></div><div></div><div></div></div>';
+    if (!this.data) container.innerHTML = '<div class="billing-loading" role="status"><span class="sr-only">Загружаем сведения об оплате</span><div></div><div></div><div></div></div>';
     try {
       const { data } = await App.apiJson('/billing');
       if (requestId !== this.requestId) return;
@@ -25,6 +24,7 @@ const Billing = {
       this.render();
     } catch (error) {
       if (requestId !== this.requestId) return;
+      if (this.data) return App.notify('Не удалось обновить сведения об оплате', 'error');
       container.innerHTML = `<div class="billing-error" role="alert"><h2>Не удалось загрузить раздел</h2><p>${App.esc(error.message || 'Проверьте подключение и попробуйте ещё раз.')}</p><button type="button" class="btn btn-outline" onclick="Billing.load()">Попробовать снова</button></div>`;
     } finally {
       if (requestId === this.requestId) container.setAttribute('aria-busy', 'false');
@@ -79,6 +79,7 @@ const Billing = {
     const validUntil = sub.nextPaymentAt ? `<p class="billing-valid">Действует до ${e(App.formatDate(sub.nextPaymentAt))}</p>` : '';
     const priceRub = sub.monthlyPriceKopecks ? new Intl.NumberFormat('ru-RU').format(sub.monthlyPriceKopecks / 100) : '0';
     const current = hasCustomPlan ? sub.planId : null;
+    const open = Array.from(container.querySelectorAll('details'), el => el.open);
 
     // Открытая бета (2026-11-17): платить нечем и не за что — без пустых «Следующее списание:
     // не назначено», пустой истории платежей и карточки «Robokassa — скоро». Тарифы — для
@@ -93,6 +94,7 @@ const Billing = {
       <div class="billing-plans" id="billing-plans" role="list" aria-label="Будущие тарифы">${this.data.plans.map(plan => `<article role="listitem" class="billing-plan ${plan.id === current ? 'is-selected' : ''}"><div class="billing-plan-heading"><h3>${e(plan.name)}</h3>${plan.id === current ? '<span>Ваш тариф</span>' : ''}</div><p class="billing-plan-price">${e(this.money(plan.monthlyPriceKopecks))}<span> / месяц</span>${this.approxMoney(plan.monthlyPriceKopecks)}</p><p class="billing-plan-quota">${e(new Intl.NumberFormat('ru-RU').format(plan.pagesPerMonth))} страниц в месяц</p><p class="billing-plan-description">${e(plan.description)}</p><ul>${plan.features.map(feature => `<li>${e(feature)}</li>`).join('')}</ul></article>`).join('')}</div>
       <div class="billing-enterprise"><div><h3>Нужен индивидуальный формат?</h3><p>Свой сервер, свои интеграции и условия для большого объёма.</p></div><a class="btn btn-outline" href="mailto:hi@scanflow.ru?subject=ScanFlow%20Enterprise">Обсудить условия</a></div>
       <div class="billing-faq billing-faq--wide"><h2>Об оплате</h2><details><summary>Нужно ли выбирать тариф сейчас?</summary><p>Нет. Во время открытой беты доступ бесплатный.</p></details><details><summary>Будут ли деньги списываться автоматически?</summary><p>Нет. Платная подписка и регулярные списания не подключены.</p></details><details><summary>Где будут платежи и документы?</summary><p>Здесь же, когда запустим оплату: дата, сумма, статус и закрывающие документы.</p></details></div>`;
+    container.querySelectorAll('details').forEach((el, i) => { el.open = !!open[i]; });
     const curSel = document.getElementById('billing-currency-select');
     if (curSel && window.SfI18n) {
       curSel.addEventListener('change', () => {

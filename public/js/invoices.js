@@ -1,8 +1,9 @@
-/* global App, Invoices */
+/* global App, Invoices, ViewPosition */
 const Invoices = {
   currentStatus: null,
   currentView: 'all',
   _listRequest: 0,
+  _detailRequest: 0,
   offset: 0,
   limit: 50,
   search: '',
@@ -15,7 +16,7 @@ const Invoices = {
   colFilters: { number: '', supplier: '', sumFrom: '', sumTo: '', sber: '' },
   _searchTimer: null,
   _filterTimer: null,
-  _selected: new Set(),   // выбранные id для массовой отправки (сбрасывается в loadTable)
+  _selected: new Set(),   // только видимые id текущей страницы и набора фильтров
 
   // ── Visited-invoice tracking ──────────────────────────────────────────────
   // Persist a Set of viewed invoice IDs in localStorage (current session only).
@@ -82,7 +83,7 @@ const Invoices = {
   // Открытие детали. Позицию прокрутки СПИСКА сохраняем только когда список виден
   // (клик по строке) — при прыжках деталь→деталь стрелками ←/→ список скрыт, и
   // перезаписывать сохранённую позицию скроллом страницы детали нельзя, иначе
-  // «Назад к накладным» вернёт не туда. Восстанавливается один раз в loadTable.
+  // «Назад к накладным» вернёт не туда. Восстанавливается один раз в showList.
   openInvoice(id) {
     const listVisible = document.getElementById('invoices-list')?.style.display !== 'none';
     if (listVisible) this._listScrollY = window.scrollY;
@@ -98,12 +99,18 @@ const Invoices = {
     const listEl = document.getElementById('invoices-list');
     const fromDetail = listEl.style.display === 'none';
     listEl.style.display = 'block';
-    if (fromDetail) {
+    if (fromDetail && this._listScrollY == null) {
       listEl.classList.remove('is-entering');
       void listEl.offsetWidth;
       listEl.classList.add('is-entering');
     }
     document.getElementById('invoice-detail').style.display = 'none';
+    this._renderBulkBar();
+    // В DOM уже есть весь список. Не перетягиваем страницу назад после ответа сети.
+    if (this._listScrollY != null) {
+      window.scrollTo(0, this._listScrollY);
+      this._listScrollY = null;
+    }
     if (typeof UnitCost !== 'undefined') UnitCost.loadFeed();
     this._bindDropUpload();
     await this.loadTable();
@@ -116,11 +123,12 @@ const Invoices = {
     el.title = this._unread ? 'Новые — ещё не открытые накладные, отмечены синей точкой' : '';
   },
 
-  async loadStats() {
+  async loadStats({ refreshAi = true } = {}) {
     const request = this._statsRequest = (this._statsRequest || 0) + 1;
     try {
       const { data } = await App.apiJson('/invoices/stats');
       if (request !== this._statsRequest) return;
+      const restore = ViewPosition.invoices();
       this._stats = data;
       this._renderSummary();
       // Число новых — в строке «Показано …» под списком, а не отдельной надписью по центру.
@@ -133,18 +141,20 @@ const Invoices = {
         dupBtn.hidden = dups === 0;
         dupBtn.textContent = `Удалить дубликаты (${dups})`;
       }
+      restore();
     } catch (e) {
       console.error('Failed to load stats', e);
     }
-    this._loadAiStatus();
+    if (refreshAi) this._loadAiStatus(request);
   },
 
   // Строка над списком: GPT недоступен (лимит подписки, вход) или накладные ждут его.
-  async _loadAiStatus() {
+  async _loadAiStatus(request) {
     const el = document.getElementById('ai-status-banner');
     if (!el) return;
     try {
       const { data } = await App.apiJson('/ai/status');
+      if (request !== this._statsRequest) return;
       // Плашка — только когда накладные реально ждут ИИ. Просто «не подключён» — точка
       // у пункта «Настройки» в меню (подключают там), без строки над каждым списком.
       const navSettings = document.querySelector('#app-primary-nav a[data-tab="settings"]');
@@ -152,14 +162,15 @@ const Invoices = {
         navSettings.classList.toggle('nav-alert', !data.available);
         navSettings.title = data.available ? '' : `Распознавание приостановлено: ${data.text}`;
       }
-      if (!data.waiting) { el.hidden = true; return; }
+      const restore = ViewPosition.invoices();
       const head = data.available
         ? 'GPT снова доступен — накладные, которые ждали, распознаются'
         : `Распознавание приостановлено: ${data.text}`;
       el.textContent = data.waiting ? `${head}. Ждут: ${data.waiting}.` : `${head}.`;
-      el.hidden = false;
+      el.hidden = !data.waiting;
+      restore();
     } catch {
-      el.hidden = true;
+      // При временной ошибке опроса сохраняем предыдущий статус.
     }
   },
 
@@ -237,15 +248,7 @@ const Invoices = {
     return '<span class="inv-act inv-act--empty" aria-hidden="true"></span>';
   },
 
-  async loadTable() {
-    const request = ++this._listRequest;
-    this.loadStats();
-    this._renderPeriod();
-    this._renderSavedFilters();
-    // Набор строк меняется — прежнее выделение больше не относится к этим строкам.
-    this._selected.clear();
-    this._renderBulkBar();
-
+  _listUrl() {
     let url = `/invoices?limit=${this.limit}&offset=${this.offset}`;
     if (this.currentView !== 'all') url += `&view=${this.currentView}`;
     if (this.currentStatus) url += `&status=${this.currentStatus}`;
@@ -258,21 +261,42 @@ const Invoices = {
     if (f.sumFrom) url += `&sum_from=${encodeURIComponent(f.sumFrom)}`;
     if (f.sumTo) url += `&sum_to=${encodeURIComponent(f.sumTo)}`;
     if (f.sber) url += `&sber=${encodeURIComponent(f.sber)}`;
+    return url;
+  },
 
-    // Show skeleton rows while real data is loading — feels instant
+  async loadTable({ pageChange = false } = {}) {
+    const request = ++this._listRequest;
+    const url = this._listUrl();
+    const samePage = this._renderedUrl === url;
+    const tbody = document.getElementById('invoices-tbody');
+    this.loadStats();
+    this._renderPeriod();
+    this._renderSavedFilters();
+    if (!samePage && this._selected.size) this.clearSelection();
+    tbody.setAttribute('aria-busy', 'true');
     App.skeletonRows('invoices-tbody', ['w-24', 'w-40', 'w-60', 'w-40', 'w-40', 'w-24', 'w-24'], 6);
 
     try {
       const { data, total } = await App.apiJson(url);
-      if (request !== this._listRequest) return;
+      if (request !== this._listRequest || url !== this._listUrl()) return;
       const resultTotal = Number(total ?? data?.length ?? 0);
+      // Последняя строка страницы могла уйти из выборки после оплаты или удаления.
+      if (!data?.length && this.offset > 0 && this.offset >= resultTotal) {
+        this.offset = Math.max(0, Math.ceil(resultTotal / this.limit) - 1) * this.limit;
+        return this.loadTable();
+      }
+      const restore = samePage && ViewPosition.invoices();
+      this._renderedUrl = url;
       this._results = `Показано ${data?.length ? this.offset + 1 : 0}–${this.offset + (data?.length || 0)} из ${resultTotal}`;
       this._renderResultsLine();
       document.getElementById('invoices-pagination').innerHTML = '';
       // Запоминаем строки: панель массовых действий должна знать, у каких из
       // выделенных накладных закрыт чек-лист сверки (флаги приходят в списке).
       this._rowsById = new Map((data || []).map(r => [r.id, r]));
-      const tbody = document.getElementById('invoices-tbody');
+      for (const id of this._selected) {
+        if (!samePage || !this._rowsById.has(id)) this._selected.delete(id);
+      }
+      this._renderBulkBar();
 
       if (!data || data.length === 0) {
         const filtered = this.search || this._anyColumnFilter() || this.currentView !== 'all';
@@ -282,6 +306,7 @@ const Invoices = {
             ? 'Ничего не найдено — измените поиск, период или фильтр.'
             : 'Накладных пока нет. Загрузите фото, PDF или XML документа'}</div>
         </div></td></tr>`;
+        this._syncSelectAll();
         return;
       }
 
@@ -307,18 +332,18 @@ const Invoices = {
         const priceNote = priceCount ? `<small class="invoice-price-note" title="${priceCount} ${this._plural(priceCount, 'позиция', 'позиции', 'позиций')} дороже обычного более чем на 10%">↑ ${priceCount} дороже</small>` : '';
         const dupTargetId = inv.duplicate_of || (inv.sibling_is_copy ? inv.sibling_duplicate_id : null);
         rowsHtml.push(`
-          <tr class="clickable${(inv.review_reason || dupTargetId) ? ' invoice-needs-review' : ''}${!inv.read_at ? ' unread' : ''}${this.isVisited(inv.id) ? ' inv-visited' : ''}" data-day="${day}" onclick="Invoices.openInvoice(${inv.id})">
-            <td class="col-check"><input type="checkbox" class="row-check" data-id="${inv.id}" onclick="event.stopPropagation()" onchange="Invoices.toggleSelect(${inv.id}, this.checked)" aria-label="Выбрать накладную ${App.esc(inv.invoice_number || inv.id)}"></td>
+          <tr class="clickable${(inv.review_reason || dupTargetId) ? ' invoice-needs-review' : ''}${!inv.read_at ? ' unread' : ''}${this.isVisited(inv.id) ? ' inv-visited' : ''}" data-day="${day}" data-invoice-id="${inv.id}" onclick="Invoices.openInvoice(${inv.id})">
+            <td class="col-check"><input type="checkbox" class="row-check" data-id="${inv.id}"${this._selected.has(inv.id) ? ' checked' : ''} onclick="event.stopPropagation()" onchange="Invoices.toggleSelect(${inv.id}, this.checked)" aria-label="Выбрать накладную ${App.esc(inv.invoice_number || inv.id)}"></td>
             <td data-label="Документ"><div class="invoice-cell-stack"><a class="invoice-document-number" href="#/invoices/${inv.id}" onclick="event.preventDefault();event.stopPropagation();Invoices.openInvoice(${inv.id})">${App.esc(inv.invoice_number || 'Без номера')}</a><small title="Накладная #${inv.id}">${App.formatDate(inv.invoice_date)}</small></div></td>
             <td data-label="Поставщик"><div class="invoice-cell-stack"><span class="inv-supplier">${App.esc(inv.supplier || 'Не указан')}</span></div></td>
             <td class="invoice-money-cell" data-label="Сумма"><div class="invoice-cell-stack"><strong>${App.formatMoney(inv.total_sum)}</strong>${this._vatLine(inv)}${priceNote}</div></td>
             <td class="col-state" data-label="1С"><div class="invoice-cell-stack">${this._onecPill(inv)}</div></td>
-            <td class="col-state" data-label="Оплата"><div class="invoice-cell-stack">${this._payPill(inv)}</div></td>
-            <td class="cell-action">${this._rowAction(inv)}<button type="button" class="btn-icon-gear" aria-label="Другие действия для накладной ${inv.id}" title="Другие действия" onclick="Invoices.openRowMenu(${inv.id}, ${inv.read_at ? 1 : 0}, ${inv.paid_externally ? 1 : 0}, event)">•••</button></td>
+            <td class="col-state" data-label="Оплата"><div class="invoice-cell-stack" data-payment>${this._payPill(inv)}</div></td>
+            <td class="cell-action">${this._rowAction(inv)}<button type="button" class="btn-icon-gear" aria-label="Другие действия для накладной ${inv.id}" title="Другие действия" onclick="Invoices.openRowMenu(${inv.id}, event)">•••</button></td>
           </tr>`);
       }
       tbody.innerHTML = rowsHtml.join('');
-      this._syncSelectAll(); // выбор сброшен в начале loadTable — привести шапку в тон
+      this._syncSelectAll();
 
       // Pagination
       const pagination = document.getElementById('invoices-pagination');
@@ -333,20 +358,23 @@ const Invoices = {
         pagination.innerHTML = '';
       }
 
-      // Вернуть позицию прокрутки, сохранённую при переходе в накладную (открытие
-      // через openInvoice → «Назад к накладным»). Потребляем один раз, чтобы
-      // обычная загрузка списка / пагинация / фильтр начинались сверху. rAF —
-      // чтобы страница успела получить полную высоту после рендера строк.
-      if (this._listScrollY != null) {
-        const y = this._listScrollY;
-        this._listScrollY = null;
-        requestAnimationFrame(() => window.scrollTo(0, y));
-      }
+      if (restore) restore();
+      if (pageChange && tbody.getClientRects().length) tbody.scrollIntoView({ block: 'start' });
     } catch (e) {
-      if (request !== this._listRequest) return;
-      document.getElementById('invoices-tbody').innerHTML = '<tr><td colspan="7"><div class="empty-state">Не удалось загрузить накладные. <button class="btn btn-outline btn-sm" onclick="Invoices.loadTable()">Повторить</button></div></td></tr>';
+      if (request !== this._listRequest || url !== this._listUrl()) return;
+      if (!samePage) {
+        this._renderedUrl = null;
+        this._rowsById = new Map();
+        document.getElementById('invoices-pagination').innerHTML = '';
+        this._results = '';
+        this._renderResultsLine();
+        tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">Не удалось загрузить накладные. <button class="btn btn-outline btn-sm" onclick="Invoices.loadTable()">Повторить</button></div></td></tr>';
+        this.clearSelection();
+      }
       console.error('Failed to load invoices', e);
-      App.notify('Ошибка загрузки накладных', 'error');
+      App.notify(samePage ? 'Не удалось обновить список. Показаны предыдущие данные.' : 'Ошибка загрузки накладных', 'error');
+    } finally {
+      if (request === this._listRequest) tbody.removeAttribute('aria-busy');
     }
   },
 
@@ -392,6 +420,7 @@ const Invoices = {
       try {
         const { data } = await App.apiJson('/invoices/delete-batch', { method: 'POST', body: { ids } });
         App.notify(`В корзине: ${data.deleted}${data.deleted < data.total ? `, пропущено ${data.total - data.deleted} (распознаются)` : ''}`, 'success');
+        this.clearSelection();
         await this.loadTable();
       } catch (e) { App.notify(e.message || 'Не удалось удалить', 'error'); }
     }));
@@ -463,7 +492,8 @@ const Invoices = {
     const bar = document.getElementById('invoices-bulk-bar');
     if (!bar) return;
     const n = this._selected.size;
-    const listShown = document.getElementById('invoices-list')?.style.display !== 'none';
+    const listShown = document.getElementById('invoices-list')?.style.display !== 'none'
+      && document.getElementById('view-invoices')?.style.display !== 'none';
     document.body.classList.toggle('has-bulk-bar', n > 0 && listShown);
     if (n === 0) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
     bar.style.display = '';
@@ -548,7 +578,8 @@ const Invoices = {
           reports.push(['Сбер', data]);
         }
         this._showBulkReport(reports);
-        this.loadTable(); // обновить статусы + сбросить выбор
+        this.clearSelection();
+        await this.loadTable();
       } catch (e) {
         App.notify('Ошибка массовой отправки: ' + e.message, 'error');
       }
@@ -612,12 +643,12 @@ const Invoices = {
 
   nextPage() {
     this.offset += this.limit;
-    this.loadTable();
+    this.loadTable({ pageChange: true });
   },
 
   prevPage() {
     this.offset = Math.max(0, this.offset - this.limit);
-    this.loadTable();
+    this.loadTable({ pageChange: true });
   },
 
   // ===== Upload-day helpers (used by the in-table date-group headers) =====
@@ -1038,13 +1069,17 @@ const Invoices = {
   },
 
   async showDetail(id) {
-    if (typeof InvoiceReview !== 'undefined') InvoiceReview.reset(id);
+    // Позднее завершение сохранения не должно открывать уже закрытую карточку.
+    if (location.hash.split('?')[0] !== `#/invoices/${id}`) return;
+    const request = ++this._detailRequest;
+    const stale = () => request !== this._detailRequest || id !== this._currentInvoiceId;
+    const switching = this._currentInvoiceId !== id;
+    if (switching && typeof InvoiceReview !== 'undefined') InvoiceReview.reset(id);
     document.getElementById('invoices-list').style.display = 'none';
     document.getElementById('invoice-detail').style.display = 'block';
     document.getElementById('view-invoices')?.classList.add('is-detail');
     document.body.classList.remove('has-bulk-bar');
 
-    const switching = this._currentInvoiceId !== id;
     this._currentInvoiceId = id;
     // Другая накладная: скелетон вместо прежней карточки, пока не придут данные.
     const detailEl = document.getElementById('invoice-detail');
@@ -1052,21 +1087,22 @@ const Invoices = {
       detailEl.classList.add('is-loading');
       document.getElementById('ic-layout')?.classList.remove('is-entering');
       window.scrollTo(0, 0);
+      this._photosLoaded = false;
+      this._photoFiles = [];
+      document.getElementById('invoice-sber-section')?.replaceChildren();
+      InvoicePhotoViewer.close();
+      if (typeof InvoiceCard !== 'undefined') InvoiceCard.closeMenu();
+      this._markVisited(id);
+      this._loadNeighbours(id);
+      this.switchTab('items');
     }
-    this._photosLoaded = false;
-    this._photoFiles = [];
-    InvoicePhotoViewer.close();
-    if (typeof InvoiceCard !== 'undefined') InvoiceCard.closeMenu();
-    this._markVisited(id);
-    this._loadNeighbours(id);
-    // Другая накладная — с вкладки «Товары»; та же (перерисовка после правки) — вкладку не трогаем.
-    if (switching) this.switchTab('items');
-
-    await OnecCatalog.load();
 
     try {
+      await OnecCatalog.load();
+      if (stale()) return;
       const { data } = await App.apiJson(`/invoices/${id}`);
-      if (id !== this._currentInvoiceId) return;
+      if (stale()) return;
+      const restore = !switching && ViewPosition.capture(document.getElementById('invoice-items-tbody'), 'data-item-id');
       this._revealDetail(switching);
       if (!data) {
         App.notify('Накладная не найдена', 'error');
@@ -1129,6 +1165,7 @@ const Invoices = {
         if (sberWrap) sberWrap.innerHTML = '<p class="ic-muted">Дубликат не оплачивается — платёжку создают по основной накладной.</p>';
         document.getElementById('invoice-ocr-text').textContent = data.raw_text || 'Нет данных';
         if (typeof InvoiceReview !== 'undefined') InvoiceReview.mount(data);
+        if (restore) restore();
         return;
       }
       if (dupEl) dupEl.innerHTML = '';
@@ -1191,14 +1228,16 @@ const Invoices = {
 
       document.getElementById('invoice-ocr-text').textContent = data.raw_text || 'Нет данных';
       if (typeof InvoiceReview !== 'undefined') InvoiceReview.mount(data);
-      if (typeof UnitCost !== 'undefined') UnitCost.focusRequestedRow();
+      if (restore) restore();
+      if (switching && typeof UnitCost !== 'undefined') UnitCost.focusRequestedRow();
 
     } catch (e) {
+      if (stale()) return;
       // Страница могла войти в другую накладную: уведомление «фото загружено»
       // уходит до распознавания, поэтому ссылка на неё успевает разойтись по
       // чатам, а сама строка при склейке удаляется. Сервер подсказывает
       // приёмника — переключаемся на него вместо «не найдено».
-      if (id === this._currentInvoiceId) this._revealDetail(false);
+      this._revealDetail(false);
       const mergedInto = e?.body?.merged_into;
       if (mergedInto) {
         App.notify(`Эта страница вошла в накладную #${mergedInto} — открываем её`, 'info');
@@ -1866,7 +1905,7 @@ const Invoices = {
     dialog.addEventListener('close', () => {
       window.removeEventListener('hashchange', onNavigate);
       dialog.remove();
-      if (returnFocus?.isConnected) returnFocus.focus();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     }, { once: true });
     const submit = async confirmed => {
       if (busy) return;
@@ -2348,8 +2387,8 @@ const Invoices = {
         return;
       }
       App.notify('Накладные объединены', 'success');
-      App.navigate(`#/invoices/${target}`);
-      this.showDetail(target);
+      if (this._currentInvoiceId === target) this.showDetail(target);
+      else this.openInvoice(target);
     });
   },
 
@@ -2448,8 +2487,8 @@ const Invoices = {
           try {
             await App.apiJson(`/invoices/${id}`, { method: 'DELETE' });
             App.notify('Накладная в корзине — вернуть можно 30 дней', 'success');
-            App.navigate('#/invoices');
-            this.showList();
+            if (this._currentInvoiceId === id) App.navigate('#/invoices');
+            else if (!this._currentInvoiceId) await this.loadTable();
           } catch (e) {
             App.notify('Ошибка удаления: ' + e.message, 'error');
           }
@@ -2493,12 +2532,15 @@ const Invoices = {
 
   // Меню «•••» строки списка — то же меню, что «⋯» в карточке (InvoiceCard.openMenu):
   // текст без значков, удаление — красным и последним. XML не объединяют.
-  openRowMenu(id, read, paid, event) {
+  openRowMenu(id, event) {
     if (event) { event.stopPropagation(); event.preventDefault(); }
     const anchor = event && event.currentTarget;
     if (!anchor || typeof InvoiceCard === 'undefined') return;
     const row = this._rowsById?.get(id);
-    const xml = row ? App.isXmlInvoice(row) : false;
+    if (!row) return;
+    const read = !!row.read_at;
+    const paid = !!row.paid_externally;
+    const xml = App.isXmlInvoice(row);
     InvoiceCard.openMenu(anchor, [
       { label: read ? 'Пометить непрочитанной' : 'Пометить прочитанной', onClick: () => this._markRead(id, !read) },
       { label: paid ? 'Снять отметку «оплачено»' : 'Оплачено без Сбера', onClick: () => this._markPaidExternally(id, !paid) },
@@ -2508,11 +2550,31 @@ const Invoices = {
     ].filter((it, i, all) => it !== null || all[i - 1] !== null), 'Действия с накладной');
   },
 
+  // Меняем только подтверждённые сервером поля. Если уже загружается выборка,
+  // запрашиваем её заново, чтобы старый ответ не затёр только что внесённую правку.
+  _updateRow(id, changes) {
+    const tbody = document.getElementById('invoices-tbody');
+    const row = tbody.querySelector(`tr[data-invoice-id="${id}"]`);
+    const inv = this._rowsById?.get(id);
+    const payment = 'paid_externally' in changes;
+    if (inv && row) {
+      Object.assign(inv, changes);
+      if (payment) row.querySelector('[data-payment]').innerHTML = this._payPill(inv);
+      else row.classList.toggle('unread', !inv.read_at);
+    }
+    // Состав списка и просрочку при снятии отметки рассчитывает сервер.
+    if (tbody.hasAttribute('aria-busy') || (payment && (!changes.paid_externally
+      || this.colFilters.sber || ['payment', 'unpaid'].includes(this.currentView)))) {
+      return this.loadTable();
+    }
+    this.loadStats({ refreshAi: false });
+  },
+
   async _markRead(id, read) {
     return this._withGuard(`read:${id}`, async () => {
       try {
         await App.apiJson(`/invoices/${id}/read`, { method: 'POST', body: { read } });
-        this.showList();
+        await this._updateRow(id, { read_at: read ? new Date().toISOString() : null });
       } catch (e) {
         App.notify('Ошибка: ' + e.message, 'error');
       }
@@ -2524,8 +2586,8 @@ const Invoices = {
       try {
         await App.apiJson(`/invoices/${id}/paid-externally`, { method: 'POST', body: { value } });
         App.notify(value ? 'Отмечено «оплачено вне сервиса»' : 'Отметка «оплачено сами» снята', 'success');
-        // Из карточки (шаг «Оплата») — остаёмся в ней, из списка — обновляем список.
-        if (this._currentInvoiceId === id) this.showDetail(id); else this.showList();
+        if (this._currentInvoiceId === id) await this.showDetail(id);
+        else await this._updateRow(id, { paid_externally: value ? 1 : 0 });
       } catch (e) {
         App.notify('Ошибка: ' + e.message, 'error');
       }

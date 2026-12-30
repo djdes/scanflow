@@ -49,7 +49,8 @@ const App = {
    */
   skeletonRows(tbodyId, columnWidths, rowCount = 5) {
     const tbody = document.getElementById(tbodyId);
-    if (!tbody) return;
+    // При повторном запросе таблица остаётся на месте до получения ответа.
+    if (!tbody || tbody.childElementCount) return;
     const row = `<tr class="skeleton-row">${columnWidths.map(w =>
       `<td><span class="skeleton-bar ${w}"></span></td>`
     ).join('')}</tr>`;
@@ -221,6 +222,8 @@ const App = {
     if (typeof InvoicePhotoViewer !== 'undefined') InvoicePhotoViewer.close();
     const hash = (window.location.hash || '#/invoices').split('?')[0];
     if (typeof UnitCost !== 'undefined') UnitCost.stopFeed();
+    if (!/^#\/invoices\/\d+$/.test(hash)) Invoices._currentInvoiceId = null;
+    document.body.classList.remove('has-bulk-bar');
     if (typeof InvoiceReview !== 'undefined' && !/^#\/invoices\/\d+$/.test(hash)) InvoiceReview.leave();
     if (typeof Translations !== 'undefined' && hash !== '#/translations') Translations.leave();
     if (typeof InvoiceCard !== 'undefined') InvoiceCard.closeMenu();

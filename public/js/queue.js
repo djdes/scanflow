@@ -1,4 +1,4 @@
-/* global App, Queue, Invoices */
+/* global App, Queue, Invoices, ViewPosition */
 // «Очередь в 1С» (#/queue): накладные компании, которые ещё не ушли в 1С.
 // По каждой — готова ли к 1С и что держит (причины гейта автопилота + то, что
 // 1С не примет), строки без позиции 1С и с количеством под вопросом, платёжка
@@ -38,13 +38,13 @@ const Queue = {
     const list = document.getElementById('queue-list');
     if (!list) return;
     const seq = ++this._loadSeq;
-    if (!this.summary && !opts.quiet) list.innerHTML = '<div class="card"><div class="empty-state"><div>Загрузка…</div></div></div>';
+    if (!list.childElementCount && !opts.quiet) list.innerHTML = '<div class="card"><div class="empty-state"><div>Загрузка…</div></div></div>';
     let body;
     try {
       body = await App.apiJson('/queue');
     } catch (e) {
       if (seq !== this._loadSeq) return;
-      if (!opts.quiet) list.innerHTML = `<div class="card">Не удалось загрузить очередь: ${App.esc(e.message)}</div>`;
+      if (!this.summary && !opts.quiet) list.innerHTML = `<div class="card">Не удалось загрузить очередь: ${App.esc(e.message)}</div>`;
       else App.notify('Не удалось обновить очередь: ' + e.message, 'error');
       return;
     }
@@ -55,7 +55,9 @@ const Queue = {
     const ids = new Set(this.rows.map(r => r.id));
     for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);
     if (this.open != null && !ids.has(this.open)) { this.open = null; this.card = null; }
+    const restore = ViewPosition.capture(list, 'data-row');
     this.render();
+    restore();
     if (this.open != null) this._loadCard(this.open);
     this._ensurePolling();
   },

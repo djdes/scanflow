@@ -1,15 +1,22 @@
-/* global App */
+/* global App, ViewPosition */
 // Корзина (2026-11-17): удалённые накладные своей компании за 30 дней.
 // «Вернуть» — с тем же номером записи, товарами и фото; «Удалить навсегда» — сразу.
 const Trash = {
+  request: 0,
   async load() {
     const tbody = document.getElementById('trash-tbody');
     if (!tbody) return;
+    const request = ++this.request;
     App.skeletonRows('trash-tbody', ['w-40', 'w-60', 'w-24', 'w-40', 'w-40'], 4);
     try {
       const { data } = await App.apiJson('/invoices/trash');
+      if (request !== this.request) return;
+      const restore = ViewPosition.capture(tbody, 'data-trash-id');
       this.render(data || []);
+      restore();
     } catch (e) {
+      if (request !== this.request) return;
+      if (tbody.querySelector('[data-trash-id]')) return App.notify('Не удалось обновить корзину', 'error');
       tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state">Не удалось загрузить корзину. <button class="btn btn-outline btn-sm" onclick="Trash.load()">Повторить</button></div></td></tr>`;
     }
   },
@@ -49,7 +56,7 @@ const Trash = {
       try {
         const { data } = await App.apiJson(`/invoices/trash/${id}/restore`, { method: 'POST' });
         App.notify(`Накладная #${data.invoice_id} возвращена`, 'success');
-        this.load();
+        await this.load();
       } catch (e) {
         App.notify(e.message || 'Не удалось вернуть накладную', 'error');
       }
@@ -61,7 +68,7 @@ const Trash = {
     return App.withBusyButton(ev?.currentTarget, async () => {
       try {
         await App.apiJson(`/invoices/trash/${id}`, { method: 'DELETE' });
-        this.load();
+        await this.load();
       } catch (e) {
         App.notify(e.message || 'Не удалось удалить', 'error');
       }

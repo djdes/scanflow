@@ -137,7 +137,7 @@ const NomenclaturePicker = {
       assistant.dispose();
       window.removeEventListener('hashchange', onNavigate);
       dialog.remove();
-      if (returnFocus?.isConnected) returnFocus.focus();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     }, { once: true });
     dialog.showModal();
     refresh(false);

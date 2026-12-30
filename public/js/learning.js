@@ -1,9 +1,11 @@
-/* global App */
+/* global App, ViewPosition */
 // «Предложения правил» (пакет v2, п.15): ночной разбор правок количества и
 // неуверенных пересчётов предлагает правила «товар + поставщик → единица 1С».
 // Ничего не применяется само — человек принимает или отклоняет.
 const Learning = {
   status: 'pending',
+  _proposalsRequest: 0,
+  _rulesRequest: 0,
 
   async load() {
     const tabs = document.getElementById('learning-status-tabs');
@@ -38,13 +40,18 @@ const Learning = {
   async renderProposals() {
     const host = document.getElementById('learning-proposals');
     if (!host) return;
+    const request = ++this._proposalsRequest;
     let body;
     try {
       body = await App.apiJson(`/learning/proposals?status=${encodeURIComponent(this.status)}`);
+      if (request !== this._proposalsRequest) return;
     } catch (e) {
+      if (request !== this._proposalsRequest) return;
+      if (host.childElementCount) return App.notify('Не удалось обновить предложения', 'error');
       host.innerHTML = `<div class="empty-state">Не удалось загрузить: ${App.esc(e.message)}</div>`;
       return;
     }
+    const restore = ViewPosition.capture(host);
     const off = document.getElementById('learning-off-hint');
     if (off) off.style.display = body.learning_enabled ? 'none' : 'block';
     const rows = body.data || [];
@@ -54,6 +61,7 @@ const Learning = {
       return;
     }
     host.innerHTML = rows.map(r => this.proposalCard(r)).join('');
+    restore();
   },
 
   proposalCard(r) {
@@ -74,7 +82,7 @@ const Learning = {
          </div>`
       : `<div class="muted">${r.status === 'accepted' ? 'Принято' : 'Отклонено'} ${App.formatDateTime(r.decided_at)}</div>`;
     return `
-      <div class="card learning-card">
+      <div class="card learning-card" data-scroll-key="${r.id}">
         <div class="learning-card__head">
           <div>
             <div class="learning-card__title">${App.esc(p.name || r.name_key)}</div>
@@ -132,7 +140,14 @@ const Learning = {
     const host = document.getElementById('learning-rules');
     if (!host) return;
     let rows = [];
-    try { ({ data: rows } = await App.apiJson('/learning/rules')); } catch { host.innerHTML = ''; return; }
+    const request = ++this._rulesRequest;
+    try { ({ data: rows } = await App.apiJson('/learning/rules')); }
+    catch {
+      if (request === this._rulesRequest) App.notify('Не удалось обновить правила', 'error');
+      return;
+    }
+    if (request !== this._rulesRequest) return;
+    const restore = ViewPosition.capture(host);
     if (!rows.length) {
       host.innerHTML = '<div class="empty-state">Правил пока нет. Они появляются, когда вы нажимаете «Запомнить пересчёт» в строке накладной или принимаете предложение выше.</div>';
       return;
@@ -142,7 +157,7 @@ const Learning = {
       <div class="table-container"><table class="data-table"><thead><tr>
         <th>Товар</th><th>Поставщик</th><th>Пересчёт</th><th>Источник</th><th>Применялось</th><th>Действует</th>
       </tr></thead><tbody>
-      ${rows.map(r => `<tr class="${r.active ? '' : 'row-muted'}">
+      ${rows.map(r => `<tr class="${r.active ? '' : 'row-muted'}" data-scroll-key="${r.id}">
         <td>${App.esc(this.ruleName(r))}</td>
         <td>${App.esc(this.supplierText(r))}</td>
         <td>1 ${App.esc(r.raw_unit || 'любая')} = ${this.fmtFactor(r.factor)} ${App.esc(r.target_unit)}</td>
@@ -151,6 +166,7 @@ const Learning = {
         <td><label class="switch-inline"><input type="checkbox" ${r.active ? 'checked' : ''} onchange="Learning.toggleRule(${r.id}, this)"> ${r.active ? 'да' : 'нет'}</label></td>
       </tr>`).join('')}
       </tbody></table></div>`;
+    restore();
   },
 
   async toggleRule(id, input) {

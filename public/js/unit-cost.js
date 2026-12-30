@@ -1,4 +1,4 @@
-/* global App, Invoices */
+/* global App, Invoices, ViewPosition */
 const UnitCost = {
   units: { piece: ['шт.', 'шт.'], label: ['этикетка', 'этикетку'], sheet: ['лист', 'лист'], pair: ['пара', 'пару'] },
   number(value, money = false) {
@@ -34,10 +34,18 @@ const UnitCost = {
       if (run !== this._feedRun || !this.isHome()) return;
       this._feed = more ? [...(this._feed || []), ...result.data] : result.data;
       this._cursor = result.next_cursor;
-      this._visible = more ? (this._visible || 3) + 3 : 3;
+      this._visible = (this._visible || 3) + (more ? 3 : 0);
+      const restore = ViewPosition.invoices();
       this.renderFeed();
+      restore();
     } catch (error) {
       if (run !== this._feedRun || !this.isHome()) return;
+      if (this._feed?.length) {
+        const button = host.querySelector('[data-cost-more]');
+        if (button) button.disabled = false;
+        if (more) App.notify('Не удалось загрузить ещё расчёты', 'error');
+        return;
+      }
       host.hidden = false;
       host.innerHTML = '<p class="unit-cost-feed-error">Не удалось загрузить расчёты цены за единицу. <button type="button" class="btn btn-outline btn-sm" onclick="UnitCost.loadFeed()">Повторить</button></p>';
     } finally {
@@ -161,7 +169,7 @@ const UnitCost = {
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
     dialog.addEventListener('close', () => {
       window.removeEventListener('hashchange', onNavigate); dialog.remove();
-      if (returnFocus?.isConnected) returnFocus.focus();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     }, { once: true });
     render(); dialog.showModal(); count.focus();
   },
