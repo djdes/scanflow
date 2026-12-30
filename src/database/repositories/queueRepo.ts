@@ -1,4 +1,5 @@
 import { getDb } from '../db';
+import { normalizePaymentGroup } from '../../ocr/paymentGroup';
 import type { InvoiceItem, ItemConversionColumns } from './invoiceRepo';
 import { QUEUE_SQL, WORKABLE_SQL } from '../../services/queue';
 
@@ -84,6 +85,7 @@ export type ReocrListRow = Omit<ReocrRow, 'proposed' | 'replaced'>;
 /** Строка для вставки при замене строк накладной (все колонки invoice_items, кроме id). */
 export interface ReplacementLine {
   original_name: string;
+  payment_group?: string | null;
   mapped_name: string | null;
   quantity: number | null;
   unit: string | null;
@@ -348,10 +350,10 @@ export const queueRepo = {
 
       await txn.prepare('DELETE FROM invoice_items WHERE invoice_id = ?').run(opts.invoiceId);
       const insert = txn.prepare(`
-        INSERT INTO invoice_items (invoice_id, original_name, mapped_name, quantity, unit, price, total, vat_rate, mapping_confidence,
+        INSERT INTO invoice_items (invoice_id, original_name, payment_group, mapped_name, quantity, unit, price, total, vat_rate, mapping_confidence,
           onec_guid, row_no, name_overridden,
           raw_quantity, raw_unit, raw_price, raw_total, conv_factor, conv_note, conv_source, qty_flag, qty_flag_note, mapping_reason)
-        VALUES (:invoice_id, :original_name, :mapped_name, :quantity, :unit, :price, :total, :vat_rate, :mapping_confidence,
+        VALUES (:invoice_id, :original_name, :payment_group, :mapped_name, :quantity, :unit, :price, :total, :vat_rate, :mapping_confidence,
           :onec_guid, :row_no, :name_overridden,
           :raw_quantity, :raw_unit, :raw_price, :raw_total, :conv_factor, :conv_note, :conv_source, :qty_flag, :qty_flag_note, :mapping_reason)
       `);
@@ -376,6 +378,7 @@ export function replacementParams(invoiceId: number, l: ReplacementLine): Record
   return {
     invoice_id: invoiceId,
     original_name: cut(l.original_name, 1024) ?? '',
+    payment_group: normalizePaymentGroup(l.payment_group),
     mapped_name: cut(l.mapped_name, 1024),
     quantity: finiteOrNull(l.quantity),
     unit: cut(l.unit, 64),

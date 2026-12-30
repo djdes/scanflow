@@ -77,7 +77,7 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('POST /api/dispatch
         invoice_number: 'СФ-555',
         total_sum: 300,
         items: [
-          { name: 'Молоко', quantity: 2, unit: 'шт', price: 100, total: 200 },
+          { name: 'Молоко', payment_group: 'молочная продукция', quantity: 2, unit: 'шт', price: 100, total: 200 },
           { name: 'Хлеб', quantity: 1, unit: 'шт', price: 100, total: 100 },
         ],
       },
@@ -87,6 +87,9 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('POST /api/dispatch
     const inv = await getInvoice(id);
     expect(inv?.status).toBe('processed');
     expect(await itemCount(id)).toBe(2);
+    const item = await getDb().prepare('SELECT payment_group FROM invoice_items WHERE invoice_id = ? AND original_name = ?')
+      .get<{ payment_group: string }>(id, 'Молоко');
+    expect(item?.payment_group).toBe('молочная продукция');
     expect(inv?.total_sum).toBe(300);
     expect(inv?.items_total_mismatch).toBe(0);
   });

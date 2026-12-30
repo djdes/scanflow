@@ -14,6 +14,7 @@ import { newItemRequestRepo } from './newItemRequestRepo';
 import { logger } from '../../utils/logger';
 import { incompleteInvoiceSql } from '../../ocr/invoiceCompleteness';
 import { normalizeBankName } from '../../ocr/supplierBank';
+import { normalizePaymentGroup } from '../../ocr/paymentGroup';
 import { normalizeInn } from '../../utils/inn';
 import { MAG_OWNER } from '../../mapping/purchaseCatalog';
 import { magPurchaseIssues, magPurchaseReview } from '../../services/magPurchaseReview';
@@ -208,6 +209,7 @@ export interface InvoiceItem {
   id: number;
   invoice_id: number;
   original_name: string;
+  payment_group?: string | null;
   mapped_name: string | null;
   quantity: number | null;
   unit: string | null;
@@ -286,6 +288,7 @@ export class DuplicateFileHashError extends Error {
 export interface CreateInvoiceItemData {
   invoice_id: number;
   original_name: string;
+  payment_group?: string | null;
   mapped_name?: string;
   quantity?: number;
   unit?: string;
@@ -914,13 +917,14 @@ export const invoiceRepo = {
   async addItem(data: CreateInvoiceItemData): Promise<InvoiceItem> {
     const db = getDb();
     const result = await db.prepare(`
-      INSERT INTO invoice_items (invoice_id, original_name, mapped_name, quantity, unit, price, total, vat_rate, mapping_confidence, onec_guid, row_no,
+      INSERT INTO invoice_items (invoice_id, original_name, payment_group, mapped_name, quantity, unit, price, total, vat_rate, mapping_confidence, onec_guid, row_no,
         raw_quantity, raw_unit, raw_price, raw_total, conv_factor, conv_note, conv_source, qty_flag, qty_flag_note, mapping_reason)
-      VALUES (:invoice_id, :original_name, :mapped_name, :quantity, :unit, :price, :total, :vat_rate, :mapping_confidence, :onec_guid, :row_no,
+      VALUES (:invoice_id, :original_name, :payment_group, :mapped_name, :quantity, :unit, :price, :total, :vat_rate, :mapping_confidence, :onec_guid, :row_no,
         :raw_quantity, :raw_unit, :raw_price, :raw_total, :conv_factor, :conv_note, :conv_source, :qty_flag, :qty_flag_note, :mapping_reason)
     `).run({
       invoice_id: data.invoice_id,
       original_name: data.original_name,
+      payment_group: normalizePaymentGroup(data.payment_group),
       mapped_name: data.mapped_name ?? null,
       quantity: data.quantity ?? null,
       unit: data.unit ?? null,

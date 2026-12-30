@@ -330,13 +330,14 @@ describe('buildProposedLines — тот же путь, что при приём�
     const parsed: ParsedInvoiceData = {
       total_sum: 1100, vat_sum: 100,
       items: [
-        { name: 'Батон', quantity: 10, unit: 'шт', price: 50, total: 500, vat_rate: 10 },
+        { name: 'Батон', payment_group: 'хлебобулочные изделия', quantity: 10, unit: 'шт', price: 50, total: 500, vat_rate: 10 },
         { name: '', quantity: 1, unit: 'шт', price: 1, total: 1 },
-        { name: 'Кефир', quantity: 5, unit: 'шт', price: 100, total: 500, vat_rate: 10 },
+        { name: 'Кефир', payment_group: 'молочная продукция', quantity: 5, unit: 'шт', price: 100, total: 500, vat_rate: 10 },
       ],
     };
     const lines = await buildProposedLines(parsed, inv, { mapper: mapperStub(), catalog: null });
     expect(lines.map(l => l.original_name)).toEqual(['Батон', 'Кефир']);
+    expect(lines.map(l => l.payment_group)).toEqual(['хлебобулочные изделия', 'молочная продукция']);
     // Как при приёме: безымянная строка тоже входит в Σ для масштаба (×1100/1001).
     expect(lines.map(l => l.total)).toEqual([549.45, 549.45]);
     expect(lines.map(l => l.price)).toEqual([54.95, 109.89]);
@@ -543,7 +544,7 @@ describe('startQueueReocr', () => {
 
 describe('applyQueueReocr', () => {
   const current = [cur(1, 'Батон 0,4кг', { quantity: 60, unit: 'шт', price: 20, total: 1200, onec_guid: 'g-bread', vat_rate: 10 })];
-  const proposed = [prop('Батон 0,4кг', { quantity: 24, unit: 'кг', price: 50, total: 1200, onec_guid: 'g-bread', vat_rate: 10 })];
+  const proposed = [prop('Батон 0,4кг', { payment_group: 'хлебобулочные изделия', quantity: 24, unit: 'кг', price: 50, total: 1200, onec_guid: 'g-bread', vat_rate: 10 })];
   const FP = linesFingerprint(current);
 
   function resultRow(p: Record<string, unknown> = {}) {
@@ -571,7 +572,7 @@ describe('applyQueueReocr', () => {
     const call = qrepo.replaceItems.mock.calls[0][0];
     expect(call).toMatchObject({ ownerUserId: 1, invoiceId: 10, resultId: 5, userId: 1, mark: 'apply' });
     expect(call.lines[0]).toMatchObject({
-      original_name: 'Батон 0,4кг', quantity: 24, unit: 'кг', total: 1200, onec_guid: 'g-bread', row_no: null, name_overridden: 0,
+      original_name: 'Батон 0,4кг', payment_group: 'хлебобулочные изделия', quantity: 24, unit: 'кг', total: 1200, onec_guid: 'g-bread', row_no: null, name_overridden: 0,
     });
     // Итог и НДС шапки не трогаем: только флаг расхождения (keepVat, итог > 0).
     expect(repo.recalculateTotal).toHaveBeenCalledWith(10, { keepVat: true });
@@ -660,6 +661,7 @@ describe('revertQueueReocr — вернуть строки, какие были 
   const applied = [cur(21, 'Батон 0,4кг', { quantity: 24, unit: 'кг', price: 50, total: 1200, onec_guid: 'g-bread', vat_rate: 10 })];
   const FP = linesFingerprint(applied);
   const previous = [{
+    payment_group: 'хлебобулочные изделия',
     id: 1, invoice_id: 10, original_name: 'Батон 0,4кг', mapped_name: 'Ламинария', quantity: 60, unit: 'шт', price: 20, total: 1200,
     vat_rate: 20, mapping_confidence: 0.7, mapping_reason: 'Выбрано вручную.', onec_guid: null, row_no: 3, name_overridden: 1,
     raw_quantity: 60, raw_unit: 'шт', raw_price: 20, raw_total: 1200, conv_factor: null, conv_note: null,
@@ -690,6 +692,7 @@ describe('revertQueueReocr — вернуть строки, какие были 
     const call = qrepo.replaceItems.mock.calls[0][0];
     expect(call).toMatchObject({ resultId: 5, mark: 'revert' });
     expect(call.lines).toEqual([{
+      payment_group: 'хлебобулочные изделия',
       original_name: 'Батон 0,4кг', mapped_name: 'Ламинария', quantity: 60, unit: 'шт', price: 20, total: 1200, vat_rate: 20,
       mapping_confidence: 0.7, mapping_reason: 'Выбрано вручную.', onec_guid: null, row_no: 3, name_overridden: 1,
       conversion: {

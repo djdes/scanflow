@@ -44,9 +44,12 @@ describe('распознавание через шлюз', () => {
   });
 
   it('картинка уходит в шлюз с моделью из target и схемой invoice', async () => {
-    h.structured.mockResolvedValue({ text: reading(), truncated: false });
+    const item = { ...JSON.parse(reading()).items[0], payment_group: 'хлебобулочные изделия' };
+    h.structured.mockResolvedValue({ text: reading({ items: [item] }), truncated: false });
     const r = await analyzeImageWithVerification(photo, GPT);
     expect(r.success).toBe(true);
+    expect(r.data?.items).toEqual([item]);
+    expect(h.structured).toHaveBeenCalledTimes(1);
     const req = h.structured.mock.calls[0][0];
     expect(req.target).toBe(GPT);
     expect(req.schemaName).toBe('invoice');
@@ -123,6 +126,17 @@ describe('распознавание через шлюз', () => {
 
 describe('mapItemsWithAi', () => {
   const catalog = [{ guid: 'g1', name: 'Хлеб', unit: 'шт' }, { guid: 'g2', name: 'Мука', unit: 'кг' }];
+
+  it('в XML получает группу в том же запросе даже без совпадения в 1С', async () => {
+    h.structured.mockResolvedValue({ text: JSON.stringify({ matches: [
+      { key: 'a', catalog_idx: null, payment_group: 'бакалея', pack_size: null, unit_override: null },
+    ] }), truncated: false });
+    const r = await mapItemsWithAi([{ key: 'a', name: 'Рис' }], catalog, GPT, { withGroups: true });
+    expect(r.matched?.size).toBe(0);
+    expect(r.paymentGroups?.get('a')).toBe('бакалея');
+    expect(h.structured).toHaveBeenCalledTimes(1);
+    expect(h.structured.mock.calls[0][0].schema.properties.matches.items.required).toContain('payment_group');
+  });
 
   it('ответ по схеме matches → позиции каталога; упаковка без единицы → «шт»', async () => {
     h.structured.mockResolvedValue({

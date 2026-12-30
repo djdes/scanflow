@@ -76,13 +76,39 @@ describe('Отправка в Сбер — реквизиты до подтве�
 describe.runIf((process.env.DB_NAME || '').includes('test'))('Счёт → подтверждение → справочник', () => {
   afterAll(closeTestDb);
 
-  it('сохраняет банк в карточке и сбрасывает старое название при смене БИК на счёте', async () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
     const db = await resetDb();
     await db.query("INSERT INTO users (id, username, password_hash, api_key, role, notify_events) VALUES (7, 'test', 'x', 'k', 'user', '[]')");
     await sberTokenRepo.upsert({
       access_token: 'test', refresh_token: 'test', expires_at: '2030-01-01 00:00:00',
       org_name: 'Покупатель', account_number: '0'.repeat(20), payer_inn: '1', payer_bank_bic: '044525225', payer_bank_corr_account: '1'.repeat(20),
     }, 7);
+  }, 90_000);
+
+  it('отправляет в банк те же группы из скана, что в предпросмотре, сохраняя исходные строки', async () => {
+    await supplierRepo.create({ name: 'ИП Тест', inn: '7724357632', bank_bic: '043304609', verified: 1 }, 7);
+    const inv = await invoiceRepo.create({
+      file_name: 'food.jpg', file_path: '/food.jpg', owner_user_id: 7, supplier_inn: '7724357632',
+      supplier: 'ИП Тест', total_sum: 300, invoice_type: 'счет_на_оплату', invoice_number: 'Т-1', invoice_date: '2026-12-22',
+    });
+    const lines = [
+      { original_name: 'Золотистый 5кг (Акра)', payment_group: 'бакалея' },
+      { original_name: 'Зелёный 3100мл/1800г ГОСТ 1/2', payment_group: 'консервы' },
+      { original_name: 'Ядрица 5кг', payment_group: 'бакалея' },
+    ];
+    for (const line of lines) await invoiceRepo.addItem({ invoice_id: inv.id, ...line, total: 100 });
+    await invoiceRepo.setAllAttrsChecked(inv.id, true);
+    const url = '/invoices/' + inv.id;
+    const preview = (await request(app).get(url + '/sber-preview').expect(200)).body.data.purpose;
+    expect(preview).toBe('Оплата по счёту №Т-1 от 22 декабря 2026 г. за продукты питания (бакалея, консервы), Без НДС');
+    await request(app).post(url + '/send-sber').send({ expected_purpose: preview }).expect(200);
+    expect(sberFetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(vi.mocked(sberFetch).mock.calls[0][1]!.body!).purpose).toBe(preview);
+    expect(await invoiceRepo.getItems(inv.id)).toMatchObject(lines);
+  });
+
+  it('сохраняет банк в карточке и сбрасывает старое название при смене БИК на счёте', async () => {
     const inv = await invoiceRepo.create({
       file_name: 'test.jpg', file_path: '/test.jpg', owner_user_id: 7, supplier_inn: '7724357632',
       supplier: 'ИП Тест', total_sum: 100, supplier_bik: '043304609', supplier_bank_name: bank,
@@ -90,7 +116,7 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('Счёт → по�
     });
     expect(inv.supplier_bank_name).toBe(bank);
     await invoiceRepo.setAllAttrsChecked(inv.id, true);
-    await invoiceRepo.addItem({ invoice_id: inv.id, original_name: 'Техподдержка', total: 100 });
+    await invoiceRepo.addItem({ invoice_id: inv.id, original_name: 'Техподдержка', payment_group: 'услуги', total: 100 });
     const url = `/invoices/${inv.id}/send-sber`;
     const preview = async () => (await request(app).get(`/invoices/${inv.id}/sber-preview`).expect(200)).body.data.purpose;
     const original = await preview();

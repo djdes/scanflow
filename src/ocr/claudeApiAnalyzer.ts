@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { ParsedInvoiceData } from './types';
+import { normalizePaymentGroup, PAYMENT_GROUPS } from './paymentGroup';
 import { logger } from '../utils/logger';
 import { config } from '../config';
 import { preprocessInvoiceImage } from './imagePreprocess';
@@ -76,6 +77,12 @@ export function buildSupplierPrompt(): string {
 - Никакого текста вне JSON.`;
 }
 
+const PAYMENT_GROUP_INSTRUCTION = `payment_group ← для назначения платежа выбери ОДНУ группу по смыслу каждой строки:
+                 ${PAYMENT_GROUPS.join(' | ')}.
+                 Бери самую точную группу. Крупы, рис, мука → бакалея, горошек в банке → консервы.
+                 Если понятен только пищевой характер товара → продукты питания. Работы, аренда,
+                 доставка, техподдержка → услуги. Если группа неясна → прочее. Не меняй name.`;
+
 export function buildPrompt(catalog?: CatalogEntry[]): string {
   let catalogBlock = '';
   if (catalog && catalog.length > 0) {
@@ -138,14 +145,13 @@ ${lines}`;
    │     │        │    │     │         │ за ед.│ ВСЕГО    │    │       │ (НДС)   │ ВСЕГО       │    │     │
 
    ПО СТРОКЕ ТОВАРА извлекай:
-     name        ← колонка "1a". Тару и хозтовары переписывай целиком, включая бренд, артикул, размеры и вложение (250шт/упак).
-                   У продуктов сохраняй вес и объём, название можно сократить
-                   ("Кальмар Командорский 5кг" → "Кальмар 5кг"; "Вода 1.5л Сладкая жизнь" → "Вода 1.5л").
+     name        ← колонка "1a". Для учёта переписывай полное название, включая бренд,
+                   артикул, вес, объём, размеры и вложение (250шт/упак).
                    ВАЖНО: если в названии есть УПАКОВОЧНАЯ ПОДСКАЗКА — "1/12", "1/15", "1/24",
                    "*48", "×100", "/72", "9-12", "10/216" — СОХРАНЯЙ её в name КАК ЕСТЬ.
                    Это критичная информация о коэффициенте упаковки, она нужна для учёта.
-                   Пример: "Горбуша нат. 245г*48 ГОСТ (Вяземский РК)" → "Горбуша натуральная 245г*48".
-                   "Маслины 280г без косточки, 1/12" → "Маслины без косточки 280г 1/12".
+                   Пример: "Маслины 280г без косточки, 1/12" → name "Маслины 280г без косточки, 1/12", payment_group "консервы".
+     ${PAYMENT_GROUP_INSTRUCTION}
      pack_size   ← если в названии есть такая подсказка, верни ЧИСЛО штук в упаковке
                    (для "*48" → 48, "1/12" → 12, "1/15" → 15, "1/24" → 24, "9-12" → null — это диапазон).
                    Если подсказки нет, верни null.
@@ -223,7 +229,7 @@ ${lines}`;
 ФОРМАТ ОТВЕТА (строго этот JSON, никаких markdown-ограждений)
 ================================================================
 
-{"invoice_type":"счет_на_оплату|торг_12|упд|счет_фактура|акт|кассовый_чек|авансовый_отчет|прочее","invoice_number":"...","invoice_date":"YYYY-MM-DD","supplier":"...","supplier_inn":"...","supplier_kpp":"...","supplier_bik":"...","supplier_bank_name":"...","supplier_account":"...","supplier_corr_account":"...","supplier_address":"...","total_sum":число,"vat_sum":число,"items":[{"name":"...","quantity":число,"unit":"шт|кг|л|уп","price":число,"total":число,"vat_rate":число,"row_no":число,"pack_size":число_или_null${catalogBlock ? ',"catalog_idx":номер_или_null' : ''}}]}
+{"invoice_type":"счет_на_оплату|торг_12|упд|счет_фактура|акт|кассовый_чек|авансовый_отчет|прочее","invoice_number":"...","invoice_date":"YYYY-MM-DD","supplier":"...","supplier_inn":"...","supplier_kpp":"...","supplier_bik":"...","supplier_bank_name":"...","supplier_account":"...","supplier_corr_account":"...","supplier_address":"...","total_sum":число,"vat_sum":число,"items":[{"name":"...","payment_group":"...","quantity":число,"unit":"шт|кг|л|уп","price":число,"total":число,"vat_rate":число,"row_no":число,"pack_size":число_или_null${catalogBlock ? ',"catalog_idx":номер_или_null' : ''}}]}
 
 Все незаполненные поля ставь null. Числа — с точкой (30.60). Никогда не оборачивай JSON в три обратные кавычки.${catalogBlock}`;
 }
@@ -342,9 +348,9 @@ const INVOICE_INSTRUCTIONS = `Ты эксперт по русским товар
 2) ТАБЛИЦА ТОВАРОВ. Колонки ТОРГ-12/УПД (слева-направо):
    │ Код товара │ № п/п │ Код вида │ Ед.изм │ Кол-во │ Цена(тариф) │ Стоим. БЕЗ нал. │ НДС акц │ Ставка │ Сумма налога │ Стоимость С налогом │
    Из строки товара извлекай:
-     name      ← "Наименование". Тару и хозтовары переписывай целиком, включая бренд, артикул, размеры и вложение (250шт/упак).
-                 У продуктов сохраняй вес и объём, название можно сократить
-                 ("Кальмар Командорский 5кг" → "Кальмар 5кг").
+     name      ← "Наименование". Для учёта переписывай полное название, включая бренд,
+                 артикул, вес, объём, размеры и вложение (250шт/упак).
+     ${PAYMENT_GROUP_INSTRUCTION}
      row_no    ← "№ п/п" (2-я колонка слева). НЕ путай с "Код товара" (артикул "13-0659").
                  На 2-й странице нумерация продолжается (10, 11, ...).
                  Читай напечатанный номер: НЕ перенумеровывай позиции с 1. Если номер не виден или колонки нет — null.
@@ -494,6 +500,7 @@ export function buildInvoiceSchema(withCatalogIdx: boolean): Record<string, unkn
   const str = { type: ['string', 'null'] };
   const itemProps: Record<string, unknown> = {
     name: { type: 'string' },
+    payment_group: { type: 'string', enum: PAYMENT_GROUPS },
     quantity: num,
     unit: str,
     price: num,
@@ -502,7 +509,7 @@ export function buildInvoiceSchema(withCatalogIdx: boolean): Record<string, unkn
     row_no: num,
     pack_size: num,
   };
-  const itemRequired = ['name', 'quantity', 'unit', 'price', 'total', 'vat_rate', 'row_no', 'pack_size'];
+  const itemRequired = ['name', 'payment_group', 'quantity', 'unit', 'price', 'total', 'vat_rate', 'row_no', 'pack_size'];
   if (withCatalogIdx) {
     itemProps.catalog_idx = num;
     itemRequired.push('catalog_idx');
@@ -1063,7 +1070,7 @@ export interface LlmMapHit {
 }
 
 /** Ответ подбора позиций — строго по схеме (у GPT строгий режим, у Claude output_config.format). */
-const MAP_SCHEMA = {
+const mapSchema = (withGroups: boolean) => ({
   type: 'object',
   additionalProperties: false,
   required: ['matches'],
@@ -1073,17 +1080,18 @@ const MAP_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['key', 'catalog_idx', 'pack_size', 'unit_override'],
+        required: ['key', 'catalog_idx', 'pack_size', 'unit_override', ...(withGroups ? ['payment_group'] : [])],
         properties: {
           key: { type: 'string' },
           catalog_idx: { type: ['integer', 'null'] },
           pack_size: { type: ['number', 'null'] },
           unit_override: { type: ['string', 'null'] },
+          ...(withGroups ? { payment_group: { type: 'string', enum: PAYMENT_GROUPS } } : {}),
         },
       },
     },
   },
-};
+});
 
 /**
  * Недоступность модели (AiUnavailableError) пробрасывается — вызывающий решает:
@@ -1093,9 +1101,11 @@ export async function mapItemsWithAi(
   items: Array<{ key: string; name: string; unit?: string | null }>,
   catalog: CatalogEntry[],
   target: AiTarget,
+  { withGroups = false } = {},
 ): Promise<{
   success: boolean;
   matched?: Map<string, LlmMapHit>;
+  paymentGroups?: Map<string, string>;
   error?: string;
   rawText?: string;
 }> {
@@ -1164,6 +1174,7 @@ export async function mapItemsWithAi(
 
 ФОРМАТ ОТВЕТА: для КАЖДОГО товара — элемент matches с его key, catalog_idx (номер или null),
 pack_size (число или null) и unit_override ("шт", "кг", "л" или null).
+${withGroups ? PAYMENT_GROUP_INSTRUCTION + ' Определи группу даже при catalog_idx: null.' : ''}
 
 ТОВАРЫ ДЛЯ СОПОСТАВЛЕНИЯ (формат "key: название — единица"):
 ${itemLines}
@@ -1187,7 +1198,7 @@ ${catalogLines}`;
       target,
       label: 'AI mapper',
       content: prompt,
-      schema: MAP_SCHEMA,
+      schema: mapSchema(withGroups),
       schemaName: 'matches',
       effort: STRUCTURED_EFFORT,
       maxOutputTokens: 16000,
@@ -1197,7 +1208,7 @@ ${catalogLines}`;
     }
     const text = response.text;
     if (!text) return { success: false, error: 'AI mapper: no text in response' };
-    let parsed: { matches?: Array<{ key: string; catalog_idx: number | null; pack_size?: number | null; unit_override?: string | null }> };
+    let parsed: { matches?: Array<{ key: string; catalog_idx: number | null; pack_size?: number | null; unit_override?: string | null; payment_group?: string }> };
     try {
       parsed = JSON.parse(text);
     } catch (err) {
@@ -1206,7 +1217,10 @@ ${catalogLines}`;
     }
 
     const matched = new Map<string, LlmMapHit>();
+    const paymentGroups = new Map<string, string>();
     for (const m of parsed.matches ?? []) {
+      const group = withGroups && normalizePaymentGroup(m.payment_group);
+      if (group) paymentGroups.set(String(m.key), group);
       if (m.catalog_idx == null || !Number.isFinite(m.catalog_idx)) continue;
       const row = catalog[m.catalog_idx - 1];
       if (!row) continue;
@@ -1233,7 +1247,7 @@ ${catalogLines}`;
       matched: matched.size,
     });
 
-    return { success: true, matched, rawText: text };
+    return { success: true, matched, paymentGroups, rawText: text };
   } catch (err) {
     if (err instanceof AiUnavailableError) throw err;
     const msg = (err as Error).message;

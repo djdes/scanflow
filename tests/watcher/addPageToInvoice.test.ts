@@ -27,8 +27,8 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('FileWatcher.addPag
           supplier_bank_name: 'АО «Тест Банк»',
           invoice_date: '2026-06-10', total_sum: 2500, vat_sum: null, invoice_type: null,
           items: [
-            { name: 'Товар2', quantity: 2, unit: 'шт', price: 500, total: 1000, vat_rate: 10 },
-            { name: 'Товар3', quantity: 1, unit: 'шт', price: 500, total: 500, vat_rate: 10 },
+            { name: 'Товар2', payment_group: 'бакалея', quantity: 2, unit: 'шт', price: 500, total: 1000, vat_rate: 10 },
+            { name: 'Товар3', payment_group: 'неизвестная группа 123', quantity: 1, unit: 'шт', price: 500, total: 500, vat_rate: 10 },
           ],
         },
       }),
@@ -40,6 +40,7 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('FileWatcher.addPag
 
     const d = await invoiceRepo.getWithItems(inv);
     expect(d?.items.length).toBe(3);                 // 1 original + 2 appended
+    expect(d?.items.map(i => i.payment_group)).toEqual([null, 'бакалея', null]);
     expect(d?.supplier).toBe('ООО Ромашка');         // existing kept, NOT overwritten
     expect(d?.invoice_number).toBe('N-99');          // backfilled (was empty)
     expect(d?.supplier_inn).toBe('7701234567');      // backfilled
