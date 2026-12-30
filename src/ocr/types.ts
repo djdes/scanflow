@@ -23,6 +23,7 @@ export interface ParsedInvoiceData {
   supplier_inn?: string;
   supplier_kpp?: string;
   supplier_bik?: string;
+  supplier_bank_name?: string;
   supplier_account?: string;
   supplier_corr_account?: string;
   supplier_address?: string;

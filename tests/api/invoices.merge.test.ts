@@ -94,9 +94,12 @@ describe.runIf((process.env.DB_NAME || '').includes('test'))('POST /api/invoices
     const source = await createInvoiceWithItems({ file: 'opticom2.jpg', supplier: 'ОПТИКОМ', number: null, total: 20282.24, items: [{ total: 384, row_no: 2 }] });
     await getDb().prepare('UPDATE invoices SET raw_text = ? WHERE id = ?').run('page-one', target);
     await getDb().prepare('UPDATE invoices SET raw_text = ? WHERE id = ?').run('page-two', source);
+    await invoiceRepo.updateInvoiceData(target, { supplier_bik: '043304609' });
+    await invoiceRepo.updateInvoiceData(source, { supplier_bik: '043304609', supplier_bank_name: 'ПАО СБЕРБАНК' });
     const response = await request(app).post(`/api/invoices/${source}/merge-into/${target}`).set('X-API-Key', key);
     expect(response.status).toBe(200);
     expect(response.body.data).toMatchObject({ id: target, invoice_number: '1/567558', total_sum: 20282.24 });
+    expect(response.body.data.supplier_bank_name).toBe('ПАО СБЕРБАНК');
     expect(response.body.data.items).toHaveLength(2);
     expect(response.body.data.raw_text).toContain('page-one'); expect(response.body.data.raw_text).toContain('page-two');
     expect(await invoiceRepo.resolveMergeTarget(source)).toBe(target);

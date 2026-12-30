@@ -36,17 +36,20 @@ import { acquireRecognitionActivity } from '../../services/recognitionActivity';
 import { logIntegrationEvent } from '../../integration/integrationLog';
 import { randomUUID } from 'node:crypto';
 import { sberTokenRepo } from '../../database/repositories/sberTokenRepo';
-import { supplierRepo } from '../../database/repositories/supplierRepo';
+import { supplierRepo, type Supplier } from '../../database/repositories/supplierRepo';
+import { confirmedContract } from '../../services/supplierContract';
 import { sberPaymentRepo } from '../../database/repositories/sberPaymentRepo';
 import { userRepo } from '../../database/repositories/userRepo';
 import { syncStateRepo } from '../../database/repositories/syncStateRepo';
 import { getValidAccessToken, withSberToken } from '../../sber/oauth';
 import { createPaymentOrder, SberApiError, bankStatusKind, bankStatusLabel } from '../../sber/payments';
-import { renderPurpose } from '../../sber/purposeTemplate';
+import { effectivePurposeTemplate, renderPurpose } from '../../sber/purposeTemplate';
 import { redact } from '../../sber/redact';
 import { enrichInvoiceWithSupplier } from '../../services/enrichSupplier';
 import { storedAlignmentProblems } from '../../automation/qualityGate';
 import { invoiceCompleteness } from '../../ocr/invoiceCompleteness';
+import { readPdfFirstPageText } from '../../ocr/pdfPages';
+import { bankNameBeforeBik } from '../../ocr/supplierBank';
 import { storedInvoiceCompleteness } from '../../services/invoiceCompleteness';
 import { findSuppliersByName, AUTO_LINK_MIN_SCORE } from '../../services/supplierMatch';
 import { bulkSend1c, bulkSendSber } from '../../services/bulkSend';
@@ -2462,7 +2465,27 @@ router.post('/:id/unlink-duplicate', async (req: Request, res: Response) => {
   return res.json({ success: true });
 });
 
-// GET /api/invoices/:id/sber-status — текущее состояние платежа в Сбере
+// Предпросмотр, одиночная отправка и массовые платежи используют один текст.
+async function paymentPurpose(invoice: Invoice, card: Supplier | null, override?: string) {
+  const template = override?.trim() || effectivePurposeTemplate(
+    invoice.owner_user_id == null ? null : await userRepo.getPurposeTemplate(invoice.owner_user_id),
+  );
+  const items = await invoiceRepo.getItems(invoice.id);
+  const purpose = renderPurpose(template, {
+    invoice_type: invoice.invoice_type,
+    invoice_number: invoice.invoice_number,
+    invoice_date: invoice.invoice_date,
+    total_sum: invoice.total_sum,
+    vat_sum: invoice.vat_sum,
+    vat_rate: items[0]?.vat_rate ?? null,
+    supplier: card?.name ?? invoice.supplier,
+    contract_number: card?.contract_number,
+    contract_date: card?.contract_date,
+    items,
+  });
+  return { template, purpose };
+}
+
 // GET /api/invoices/:id/sber-preview — что уйдёт в Сбер: сумма и назначение
 // (по шаблону компании). Окно отправки даёт их поправить для этой платёжки.
 router.get('/:id/sber-preview', async (req: Request, res: Response) => {
@@ -2471,24 +2494,14 @@ router.get('/:id/sber-preview', async (req: Request, res: Response) => {
   const invoice = await invoiceRepo.getById(id);
   if (!invoice || invoice.owner_user_id !== req.user?.id) return res.status(404).json({ error: 'Накладная не найдена' });
   const card = invoice.supplier_inn ? await supplierRepo.findByInn(invoice.supplier_inn, invoice.owner_user_id) : null;
-  const tpl = (await userRepo.getPurposeTemplate(invoice.owner_user_id))
-    ?? 'Оплата по накладной № {invoice_number} от {invoice_date_dot}, {vat_clause}';
-  const items = await invoiceRepo.getItems(id);
-  const purpose = renderPurpose(tpl, {
-    invoice_number: invoice.invoice_number,
-    invoice_date: invoice.invoice_date,
-    total_sum: invoice.total_sum,
-    vat_sum: invoice.vat_sum,
-    vat_rate: items[0]?.vat_rate ?? null,
-    supplier: card?.name ?? invoice.supplier ?? '',
-  });
+  const { purpose, template } = await paymentPurpose(invoice, card);
   return res.json({
     data: {
       amount: typeof invoice.total_sum === 'number' ? Math.round(invoice.total_sum * 100) / 100 : null,
       total_sum: invoice.total_sum,
       vat_sum: invoice.vat_sum,
       purpose,
-      template: tpl,
+      template,
       payee: card ? { name: card.name, inn: card.inn, account: card.account, bank_bic: card.bank_bic } : null,
     },
   });
@@ -2573,6 +2586,27 @@ router.post('/:id/attr-check', async (req: Request, res: Response) => {
  */
 function unverifiedAttrLabels(invoice: Invoice): string[] {
   return uncheckedAttrs(invoice).map(k => ATTR_LABELS[k]);
+}
+
+async function invoiceBankName(invoice: Invoice, cardBik?: string): Promise<string | null> {
+  const bik = invoice.supplier_bik;
+  if (cardBik && cardBik !== bik) return null;
+  if (invoice.supplier_bank_name) return invoice.supplier_bank_name;
+  if (!bik || !/^\d{9}$/.test(bik)) return null;
+
+  // Ранее обработанные счета: в hybrid хранится текст, у GPT — только JSON.
+  const raw = invoice.raw_text?.trimStart();
+  const fromText = raw && !raw.startsWith('{') && bankNameBeforeBik(raw, bik);
+  if (fromText) return fromText;
+  const pdf = (invoice.file_name || '').split(',').map(f => f.trim()).find(f => invoiceFileKind(f) === 'pdf');
+  const file = pdf && findStoredInvoiceFile(pdf);
+  if (!file) return null;
+  try {
+    return bankNameBeforeBik(await readPdfFirstPageText(file), bik);
+  } catch {
+    // Повреждённый или удалённый PDF не должен блокировать ручное заполнение.
+    return null;
+  }
 }
 
 // POST /api/invoices/:id/send-sber — создать черновик платежа в СберБизнес
@@ -2678,7 +2712,10 @@ router.post('/:id/send-sber', async (req: Request, res: Response) => {
     if (!/^[0-9]{9}$/.test(o.bank_bic)) {
       return res.status(400).json({ error: 'БИК банка — 9 цифр' });
     }
+    const contract = confirmedContract(overrides);
+    if (typeof contract === 'string') return res.status(400).json({ error: contract });
     supplier = await supplierRepo.upsert({
+      ...contract,
       inn: o.inn, name: o.name, kpp: o.kpp ?? null,
       account: o.account ?? null, bank_bic: o.bank_bic,
       bank_corr_account: o.bank_corr_account ?? null,
@@ -2750,9 +2787,25 @@ router.post('/:id/send-sber', async (req: Request, res: Response) => {
         bank_bic: base?.bank_bic ?? invoice.supplier_bik ?? null,
         account: base?.account ?? invoice.supplier_account ?? null,
         bank_corr_account: base?.bank_corr_account ?? invoice.supplier_corr_account ?? null,
-        bank_name: base?.bank_name ?? null,
+        bank_name: base?.bank_name?.trim() || await invoiceBankName(invoice, base?.bank_bic),
+        contract_number: base?.contract_number ?? null,
+        contract_date: base?.contract_date ?? null,
         address: base?.address ?? invoice.supplier_address ?? null,
       },
+    });
+  }
+
+  // После выбора другой карточки или подтверждения договора назначение
+  // может измениться. Сначала покажем новый текст, не создавая черновика.
+  const { purpose_override, expected_purpose } = req.body;
+  if (purpose_override != null && typeof purpose_override !== 'string') {
+    return res.status(400).json({ error: 'Проверьте назначение платежа' });
+  }
+  const { purpose } = await paymentPurpose(invoice, supplier, purpose_override);
+  if (!purpose_override && typeof expected_purpose === 'string' && purpose !== expected_purpose) {
+    return res.status(409).json({
+      code: 'purpose_changed', purpose,
+      error: 'Назначение платежа изменилось. Проверьте его и нажмите «Создать черновик» ещё раз.',
     });
   }
 
@@ -2770,26 +2823,6 @@ router.post('/:id/send-sber', async (req: Request, res: Response) => {
       error: `Не удалось авторизоваться в Сбербанке: ${(err as Error).message}. Переподключите Сбербанк на странице /#/sber.`,
     });
   }
-
-  // Render purpose
-  const purposeOverride = (req.body as { purpose_override?: string }).purpose_override;
-  // Шаблон назначения — профильное (индивидуальное) поле, поэтому берётся у
-  // владельца накладной. firstUserId() подставлял сюда шаблон чужой компании.
-  const templateOwnerId = invoice.owner_user_id;
-  const tpl =
-    purposeOverride ??
-    (templateOwnerId != null ? await userRepo.getPurposeTemplate(templateOwnerId) : null) ??
-    'Оплата по накладной № {invoice_number} от {invoice_date_dot}, {vat_clause}';
-  const items = await invoiceRepo.getItems(id);
-  const firstVatRate = items[0]?.vat_rate ?? null;
-  const purpose = renderPurpose(tpl, {
-    invoice_number: invoice.invoice_number,
-    invoice_date: invoice.invoice_date,
-    total_sum: invoice.total_sum,
-    vat_sum: invoice.vat_sum,
-    vat_rate: firstVatRate,
-    supplier: supplier.name,
-  });
 
   const externalId = randomUUID();
   // Payment document date in Moscow time (business TZ). toISOString() uses UTC,

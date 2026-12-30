@@ -470,7 +470,7 @@ const Sber = {
           <input id="sber-amount" inputmode="decimal" value="${App.esc(amount)}" autocomplete="off">
         </label>
         <label><span>Назначение платежа <small>до 210 символов</small></span>
-          <textarea id="sber-purpose" rows="2" maxlength="210">${App.esc(p.purpose || '')}</textarea>
+          <textarea id="sber-purpose" rows="4" maxlength="210">${App.esc(p.purpose || '')}</textarea>
         </label>
       </div>
       <div class="ic-pay-hint">Сумма накладной: ${this._money(p.total_sum)} ₽${p.vat_sum != null ? ` · в т.ч. НДС ${this._money(p.vat_sum)} ₽` : ''}. Поменяете здесь — изменится только эта платёжка, не накладная.</div>`;
@@ -513,12 +513,12 @@ const Sber = {
 
   async editTemplate() {
     const res = await App.api('/profile/sber-template');
-    const { template } = await res.json();
-    const PLACEHOLDERS = '{invoice_number} {invoice_date_dot} {invoice_date_iso} {total} {vat_amount} {vat_rate} {supplier} {vat_clause}';
+    const { template, default_template } = await res.json();
+    const PLACEHOLDERS = '{invoice_number} {invoice_date_long} {invoice_date_dot} {invoice_date_iso} {total} {vat_amount} {vat_rate} {supplier} {vat_clause}';
     const newTpl = window.prompt(
       'Шаблон назначения платежа (≤210 символов после подстановки).\n\n' +
-      'Доступные плейсхолдеры:\n' + PLACEHOLDERS + '\n\n' +
-      'Дефолт: Оплата по накладной № {invoice_number} от {invoice_date_dot}, {vat_clause}',
+      '{document} — вид документа после «по»\n{subject} — за что платим\n{contract} — договор из карточки\n' +
+      PLACEHOLDERS + '\n\nОставьте поле пустым для автоматического шаблона.\n' + default_template,
       template || ''
     );
     if (newTpl === null) return; // отмена
@@ -529,14 +529,20 @@ const Sber = {
     const saveRes = await App.api('/profile/sber-template', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ template: newTpl }),
+      body: JSON.stringify({ template: newTpl.trim() || default_template }),
     });
     if (!saveRes.ok) {
       const err = await saveRes.json().catch(() => ({}));
       App.notify(err.error || 'Ошибка сохранения шаблона', 'error');
       return;
     }
-    App.notify('Шаблон сохранён. Применится к следующему платежу.', 'success');
+    const field = document.getElementById('sber-purpose');
+    const previous = this.state.preview;
+    if (field && previous && field.value === previous.purpose) {
+      const updated = await this._loadPreview(previous.invoiceId);
+      if (updated && field.value === previous.purpose) field.value = updated.purpose;
+    }
+    App.notify('Шаблон сохранён', 'success');
   },
 
   async deletePayment(invoiceId) {
@@ -598,9 +604,10 @@ const Sber = {
     // было опасно тем, что затирало состояние гейта чек-листа (кнопка могла
     // «разблокироваться», хотя реквизиты не сверены).
     const btn = document.getElementById('sber-send-btn');
-    await App.withBusyButton(btn, async () => {
+    return App.withBusyButton(btn, async () => {
       const body = { ...Sber._presendOverrides(invoiceId), ...(supplierOverrides ? { supplier_overrides: supplierOverrides } : {}) };
-      if (body.amount_override != null && !window.confirm(`Сумма платежа ${Sber._money(body.amount_override)} ₽ отличается от суммы накладной. Отправить так?`)) return;
+      if (!body.purpose_override && this.state.preview?.invoiceId === invoiceId) body.expected_purpose = this.state.preview.purpose;
+      if (body.amount_override != null && !window.confirm(`Сумма платежа ${Sber._money(body.amount_override)} ₽ отличается от суммы накладной. Отправить так?`)) return false;
       const res = await App.api(`/invoices/${invoiceId}/send-sber`, {
         method: 'POST',
         body: JSON.stringify(body),
@@ -611,10 +618,7 @@ const Sber = {
         if (data.needs_supplier_confirmation) {
           // Поставщика нет в справочнике по ИНН (или он подобран по названию) —
           // даём выбрать карточку из справочника; выбор закрепится за накладной.
-          SberModal.open(data.prefilled, async (overrides) => {
-            await Sber.sendToSber(invoiceId, overrides);
-            return true;
-          }, {
+          SberModal.open(data.prefilled, (overrides) => Sber.sendToSber(invoiceId, overrides), {
             picker: true,
             supplier_match: data.supplier_match ?? null,
             inn_invalid: !!data.inn_invalid,
@@ -623,15 +627,22 @@ const Sber = {
           });
           return;
         }
+        if (data.code === 'purpose_changed' && this.state.preview?.invoiceId === invoiceId) {
+          this.state.preview.purpose = data.purpose;
+          const field = document.getElementById('sber-purpose');
+          if (field) { field.value = data.purpose; field.focus(); }
+          App.notify(data.error, 'warn');
+          return true;
+        }
         // Прочие 409 (чек-лист не закрыт, лимит согласования, платёж уже есть)
         // — показываем текст сервера, он объясняет причину.
         App.notify(data.error || 'Отправка отклонена', 'error');
-        return;
+        return false;
       }
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         App.notify(err.error || `Ошибка ${res.status}`, 'error');
-        return;
+        return false;
       }
       const ok = await res.json();
       App.notify(`Черновик создан в Сбере (№ ${ok.payment_number || '?'}). Подпишите в Сбер.Бизнес.`, 'success');

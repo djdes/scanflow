@@ -6242,6 +6242,19 @@ button.ic-tag { cursor: pointer; }
   .suppliers-table td:first-child, .suppliers-table td.sup-name, .suppliers-table td.cell-action { white-space: normal; }
 }
 
+.supplier-contract { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+.supplier-contract summary { font-size: 0.875rem; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+.supplier-contract summary span, .supplier-contract small { color: var(--text-secondary); }
+.supplier-contract-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.supplier-contract-body > div, .supplier-contract-body small, #contract-check { grid-column: 1 / -1; }
+.supplier-contract-body label { margin: 0; font-size: 0.8125rem; }
+.supplier-contract-body label:not(#contract-check) input { display: block; width: 100%; min-width: 0; margin-top: 4px; }
+#contract-check[hidden], #contract-file[hidden] { display: none; }
+#contract-confirm { width: auto; margin: 0 4px 0 0; accent-color: var(--primary); }
+@media (max-width: 520px) {
+  .supplier-contract-body { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Окно «Реквизиты поставщика» на телефоне: «Отмена» висела одна справа, а главная
    кнопка уходила строкой ниже влево. Кнопки — во всю ширину, одна под другой. */
 @media (max-width: 520px) {

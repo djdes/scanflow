@@ -151,6 +151,7 @@ interface Party {
   address: string | null;
   account: string | null;
   bik: string | null;
+  bankName: string | null;
   corrAccount: string | null;
 }
 
@@ -245,6 +246,7 @@ function readParty(el: XmlElement | undefined): Party | null {
     address: readAddress(child(el, 'Адрес')),
     account: attr(bank, 'НомерСчета'),
     bik: attr(bankInfo, 'БИК'),
+    bankName: attr(bankInfo, 'НаимБанк'),
     corrAccount: attr(bankInfo, 'КорСчет'),
   };
 }
@@ -384,6 +386,7 @@ function assemble(a: Assembled, warnings: string[]): ParsedInvoiceData {
     supplier_inn: sellerInn ?? undefined,
     supplier_kpp: s?.kpp ?? undefined,
     supplier_bik: s?.bik ?? undefined,
+    supplier_bank_name: s?.bankName ?? undefined,
     supplier_account: s?.account ?? undefined,
     supplier_corr_account: s?.corrAccount ?? undefined,
     supplier_address: s?.address ?? undefined,

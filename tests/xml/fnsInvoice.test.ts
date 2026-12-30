@@ -91,6 +91,7 @@ describe('УПД 5.01, продавец — ИП на УСН, UTF-8, строк�
       supplier: 'ИП Иванова Мария Петровна',
       supplier_inn: '500601234575',
       supplier_bik: '044525974',
+      supplier_bank_name: 'АО "ТБанк"',
       supplier_account: '40802810400000012345',
       supplier_corr_account: '30101810145250000974',
       supplier_address: '141400, Химки, Ленинградская, д. 12, кв. 7',

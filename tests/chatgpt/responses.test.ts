@@ -15,6 +15,7 @@ describe('toStrictSchema', () => {
     expect(strict.additionalProperties).toBe(false);
     expect(strict.required).toEqual(Object.keys(strict.properties));
     expect(strict.properties.supplier_bik.type).toEqual(['string', 'null']);
+    expect(strict.properties.supplier_bank_name.type).toEqual(['string', 'null']);
     expect(strict.properties.invoice_type.type).toBe('string');
     const item = strict.properties.items.items;
     expect(item.additionalProperties).toBe(false);

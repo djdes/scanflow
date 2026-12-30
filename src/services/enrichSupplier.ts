@@ -1,5 +1,6 @@
 import { supplierRepo } from '../database/repositories/supplierRepo';
 import type { Invoice } from '../database/repositories/invoiceRepo';
+import { bankNameForBik } from '../ocr/supplierBank';
 
 /**
  * При выгрузке накладной в 1С (или показе в UI) подменяет supplier-поля
@@ -20,7 +21,7 @@ import type { Invoice } from '../database/repositories/invoiceRepo';
  * Возвращает НОВЫЙ объект — не мутирует входной.
  */
 export async function enrichInvoiceWithSupplier<T extends Pick<Invoice,
-  'supplier' | 'supplier_inn' | 'supplier_kpp' | 'supplier_bik' |
+  'supplier' | 'supplier_inn' | 'supplier_kpp' | 'supplier_bik' | 'supplier_bank_name' |
   'supplier_account' | 'supplier_corr_account' | 'supplier_address' | 'owner_user_id'
 >>(invoice: T): Promise<T> {
   if (!invoice.supplier_inn) return invoice;
@@ -36,6 +37,7 @@ export async function enrichInvoiceWithSupplier<T extends Pick<Invoice,
     supplier: supplier.name,
     supplier_kpp: supplier.kpp ?? invoice.supplier_kpp,
     supplier_bik: supplier.bank_bic ?? invoice.supplier_bik,
+    supplier_bank_name: supplier.bank_name || bankNameForBik(invoice, supplier.bank_bic) || null,
     supplier_account: supplier.account ?? invoice.supplier_account,
     supplier_corr_account: supplier.bank_corr_account ?? invoice.supplier_corr_account,
     supplier_address: supplier.address ?? invoice.supplier_address,

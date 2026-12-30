@@ -16,7 +16,9 @@ vi.mock('../../src/sber/dadata', () => ({
   lookupPartyByInn: vi.fn(),
   DadataNotConfiguredError: class DadataNotConfiguredError extends Error {},
 }));
-vi.mock('../../src/ocr/claudeApiAnalyzer', () => ({ analyzeImageWithClaudeApi: vi.fn() }));
+vi.mock('../../src/ocr/claudeApiAnalyzer', () => ({ analyzeImageWithClaudeApi: vi.fn(), imageInput: vi.fn() }));
+vi.mock('../../src/ai/gateway', () => ({ aiStructured: vi.fn() }));
+vi.mock('../../src/ai/engine', () => ({ resolveAiTarget: vi.fn(async () => ({ engine: 'gpt' })) }));
 vi.mock('../../src/dispatcher/createTask', () => ({
   dispatchSupplierExtract: vi.fn(),
   DispatcherConfigError: class DispatcherConfigError extends Error {},
@@ -34,6 +36,9 @@ vi.mock('../../src/utils/logger', () => ({
 }));
 
 import suppliersRouter from '../../src/api/routes/suppliers';
+import { invoiceRepo } from '../../src/database/repositories/invoiceRepo';
+import { analyzeImageWithClaudeApi } from '../../src/ocr/claudeApiAnalyzer';
+import { aiStructured } from '../../src/ai/gateway';
 import { supplierRepo } from '../../src/database/repositories/supplierRepo';
 import { mergeSupplierCards, SupplierMergeError } from '../../src/services/supplierMerge';
 
@@ -60,6 +65,17 @@ const body = (inn: string) => ({ inn, name: 'ООО "Вкусный мир ТК"
 
 describe('справочник поставщиков — контрольная сумма ИНН (п.18)', () => {
   beforeEach(() => { vi.clearAllMocks(); });
+
+  it('передаёт название банка из счёта в форму распознанных реквизитов', async () => {
+    vi.mocked(invoiceRepo.getAnalyzerConfig).mockResolvedValue({ mode: 'gpt' } as never);
+    vi.mocked(analyzeImageWithClaudeApi).mockResolvedValue({
+      success: true, data: { supplier_bik: '043304609', supplier_bank_name: 'КИРОВСКОЕ ОТДЕЛЕНИЕ N8612 ПАО СБЕРБАНК', items: [] },
+    });
+    const res = await request(makeApp()).post('/api/suppliers/extract-from-photo')
+      .attach('file', Buffer.from('mock'), 'invoice.jpg');
+    expect(res.status).toBe(200);
+    expect(res.body.extracted).toMatchObject({ bank_bic: '043304609', bank_name: 'КИРОВСКОЕ ОТДЕЛЕНИЕ N8612 ПАО СБЕРБАНК' });
+  });
 
   it('POST / отклоняет ИНН с неверной контрольной суммой', async () => {
     const res = await request(makeApp()).post('/api/suppliers').send(body(TYPO));
@@ -100,6 +116,39 @@ describe('справочник поставщиков — контрольная
     vi.mocked(supplierRepo.findByInn).mockResolvedValue(row(TYPO) as never);
     const one = await request(makeApp()).get(`/api/suppliers/${TYPO}`);
     expect(one.body.supplier).toMatchObject({ inn: TYPO, inn_valid: false });
+  });
+});
+
+describe('договор поставщика', () => {
+  const contract = { contract_number: '001/А', contract_date: '2026-02-05' };
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('показывает распознанные реквизиты без записи, затем принимает только подтверждённые', async () => {
+    vi.mocked(aiStructured).mockResolvedValueOnce({ text: JSON.stringify({ ...contract, contract_number: '№ 001/А' }), truncated: false });
+    const app = makeApp();
+    const res = await request(app).post('/api/suppliers/extract-contract').attach('file', Buffer.from('mock'), 'contract.jpg').expect(200);
+    expect(res.body.extracted).toEqual(contract);
+    expect(supplierRepo.create).not.toHaveBeenCalled();
+    expect(supplierRepo.update).not.toHaveBeenCalled();
+    vi.mocked(supplierRepo.findByInn).mockResolvedValue(null);
+    await request(app).post('/api/suppliers').send({ ...body(GOOD), ...contract }).expect(400);
+    await request(app).post('/api/suppliers').send({ ...body(GOOD), ...contract, contract_confirmed: true }).expect(201);
+    expect(supplierRepo.create).toHaveBeenCalledWith(expect.objectContaining(contract), 1);
+  });
+
+  it('не принимает невозможную дату и позволяет убрать договор', async () => {
+    vi.mocked(supplierRepo.findByInn).mockResolvedValue(row(GOOD) as never);
+    const url = '/api/suppliers/' + GOOD;
+    await request(makeApp()).patch(url).send({ ...contract, contract_date: '2026-02-30', contract_confirmed: true }).expect(400);
+    expect(supplierRepo.update).not.toHaveBeenCalled();
+    const clear = { contract_number: null, contract_date: null };
+    await request(makeApp()).patch(url).send(clear).expect(200);
+    expect(supplierRepo.update).toHaveBeenCalledWith(GOOD, 1, clear);
+  });
+
+  it('не придумывает договор для файла без реквизитов', async () => {
+    vi.mocked(aiStructured).mockResolvedValueOnce({ text: '{"contract_number":null,"contract_date":null}', truncated: false });
+    await request(makeApp()).post('/api/suppliers/extract-contract').attach('file', Buffer.from('mock'), 'contract.jpg').expect(422);
   });
 });
 

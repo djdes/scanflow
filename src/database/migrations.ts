@@ -2927,6 +2927,30 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 103,
+    name: 'invoices.supplier_bank_name',
+    detect: exec => hasColumn(exec, 'invoices', 'supplier_bank_name'),
+    run: async exec => {
+      if (!(await hasColumn(exec, 'invoices', 'supplier_bank_name'))) {
+        await exec.query(`ALTER TABLE invoices ADD COLUMN supplier_bank_name VARCHAR(512) NULL`);
+      }
+    },
+  },
+  {
+    version: 104,
+    name: 'supplier_cards: confirmed contract for payment purpose',
+    detect: async exec => (await hasColumn(exec, 'supplier_cards', 'contract_number'))
+      && (await hasColumn(exec, 'supplier_cards', 'contract_date')),
+    run: async exec => {
+      if (!(await hasColumn(exec, 'supplier_cards', 'contract_number'))) {
+        await exec.query('ALTER TABLE supplier_cards ADD COLUMN contract_number VARCHAR(50) NULL');
+      }
+      if (!(await hasColumn(exec, 'supplier_cards', 'contract_date'))) {
+        await exec.query('ALTER TABLE supplier_cards ADD COLUMN contract_date DATE NULL');
+      }
+    },
+  },
 ];
 
 export async function runMigrations(pool: Pool): Promise<void> {

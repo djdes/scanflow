@@ -49,8 +49,22 @@ const SberModal = {
             Реквизиты подставятся из карточки, а накладная будет закреплена за выбранным поставщиком.
           </div>
         </div>
-        <form id="sber-modal-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+        <form id="sber-modal-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px">
           ${fieldsHtml}
+          <details class="supplier-contract">
+            <summary>Договор для платежей <span id="contract-info"></span></summary>
+            <div class="supplier-contract-body">
+              <div>
+                <input type="file" id="contract-file" accept=".pdf,.jpg,.jpeg,.png,.webp,.bmp,.tiff" hidden>
+                <button type="button" class="btn btn-outline btn-sm" id="contract-upload">Загрузить договор</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="contract-clear">Убрать</button>
+              </div>
+              <small id="contract-status" role="status"></small>
+              <label>Номер договора<input type="text" name="contract_number" maxlength="50" autocomplete="off"></label>
+              <label>Дата договора<input type="date" name="contract_date"></label>
+              <label id="contract-check" hidden><input type="checkbox" id="contract-confirm"> Подтверждаю реквизиты договора для платежей этому поставщику</label>
+            </div>
+          </details>
           <div class="form-actions sber-modal-actions" style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
             <button type="button" class="btn btn-outline" id="sber-modal-dadata">Заполнить по ИНН (DaData)</button>
             <button type="button" class="btn btn-ghost" id="sber-modal-cancel" style="margin-left:auto">Отмена</button>
@@ -73,6 +87,22 @@ const SberModal = {
     modal.querySelector('#sber-modal-form').onsubmit = (e) => SberModal.submit(e);
     modal.querySelector('#sber-modal-pick-q').oninput = () => SberModal._renderPicker();
     modal.querySelector('#sber-modal-pick').onchange = (e) => SberModal._pick(e.target.value);
+    const form = modal.querySelector('#sber-modal-form');
+    const file = form.querySelector('#contract-file');
+    form.querySelector('#contract-upload').onclick = () => file.click();
+    file.onchange = () => {
+      if (file.files[0]) this._readContract(form, file.files[0]);
+      file.value = '';
+    };
+    form.querySelector('#contract-clear').onclick = () => {
+      this._setContract(form, {}, true);
+    };
+    for (const key of ['contract_number', 'contract_date']) {
+      form.elements[key].oninput = () => this._contractEdited(form);
+    }
+    form.elements.inn.oninput = () => {
+      if (this._opts.picker && form.elements.inn.value !== this._cardInn) this._setContract(form, {}, false);
+    };
     return modal;
   },
 
@@ -104,6 +134,7 @@ const SberModal = {
   },
 
   close() {
+    this._contractRequest?.abort();
     const m = document.getElementById('sber-modal');
     if (m) m.style.display = 'none';
   },
@@ -113,6 +144,61 @@ const SberModal = {
     for (const [k, v] of Object.entries(values)) {
       const inp = form.querySelector(`[name="${k}"]`);
       if (inp) inp.value = v == null ? '' : v;
+    }
+    this._cardInn = values.inn || '';
+    form.querySelector('.supplier-contract').open = false;
+    this._setContract(form, values, false);
+  },
+
+  _contractEdited(form) {
+    this._contractChanged = true;
+    form.querySelector('#contract-info').textContent = '';
+    form.querySelector('#contract-confirm').checked = false;
+    form.querySelector('#contract-check').hidden = !(form.elements.contract_number.value || form.elements.contract_date.value);
+  },
+
+  _setContract(form, values, changed) {
+    this._contractRequest?.abort();
+    this._contractRequest = null;
+    this._contractBusy(form, false);
+    form.elements.contract_number.value = values.contract_number || '';
+    form.elements.contract_date.value = values.contract_date || '';
+    form.querySelector('#contract-status').textContent = 'ИИ прочитает первую страницу PDF или фото до 20 МБ. Сохраняются только номер и дата.';
+    this._contractEdited(form);
+    if (!changed) {
+      this._contractChanged = false;
+      form.querySelector('#contract-check').hidden = true;
+      form.querySelector('#contract-info').textContent = values.contract_number ? '№' + values.contract_number : '';
+    }
+  },
+
+  _contractBusy(form, busy) {
+    for (const field of form.querySelectorAll('#contract-upload, #sber-modal-submit, [name=contract_number], [name=contract_date]')) {
+      field.disabled = busy;
+    }
+  },
+
+  async _readContract(form, file) {
+    const status = form.querySelector('#contract-status');
+    if (file.size > 20 * 1024 * 1024) { status.textContent = 'Выберите файл до 20 МБ.'; return; }
+    const request = new AbortController();
+    this._contractRequest = request;
+    this._contractBusy(form, true);
+    status.textContent = 'Читаю договор…';
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const { extracted } = await App.apiJson('/suppliers/extract-contract', { method: 'POST', body, signal: request.signal });
+      if (request.signal.aborted) return;
+      this._setContract(form, extracted, true);
+      status.textContent = 'Сверьте номер и дату с договором. После сохранения он будет использоваться в новых платежах.';
+    } catch (e) {
+      if (!request.signal.aborted) status.textContent = e.message;
+    } finally {
+      if (this._contractRequest === request) {
+        this._contractRequest = null;
+        this._contractBusy(form, false);
+      }
     }
   },
 
@@ -170,6 +256,7 @@ const SberModal = {
     this._fill({
       inn: s.inn, name: s.name, kpp: s.kpp, bank_bic: s.bank_bic, account: s.account,
       bank_corr_account: s.bank_corr_account, bank_name: s.bank_name, address: s.address,
+      contract_number: s.contract_number, contract_date: s.contract_date,
     });
     this._renderNotice(s);
   },
@@ -254,10 +341,27 @@ const SberModal = {
 
   async submit(e) {
     e.preventDefault();
+    if (this._contractRequest) return;
     const data = Object.fromEntries(new FormData(e.target).entries());
     // Strip empty strings to undefined
     for (const k of Object.keys(data)) {
       if (data[k] === '') delete data[k];
+    }
+    if (!this._contractChanged) {
+      delete data.contract_number;
+      delete data.contract_date;
+    } else if (data.contract_number || data.contract_date) {
+      const check = e.target.querySelector('#contract-confirm');
+      if (!data.contract_number?.trim() || !check.checked) {
+        e.target.querySelector('.supplier-contract').open = true;
+        (data.contract_number?.trim() ? check : e.target.elements.contract_number).focus();
+        App.notify(data.contract_number?.trim() ? 'Подтвердите реквизиты договора' : 'Введите номер договора или б/н', 'warn');
+        return;
+      }
+      data.contract_confirmed = true;
+      data.contract_date ||= null;
+    } else {
+      data.contract_number = data.contract_date = null;
     }
     const ok = await SberModal._onSave?.(data);
     if (ok !== false) SberModal.close();

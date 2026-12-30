@@ -166,6 +166,7 @@ const Suppliers = {
       { key: 'bank_bic',          label: 'БИК',           ph: '9 цифр' },
       { key: 'account',           label: 'Счёт',          ph: '20 цифр' },
       { key: 'bank_corr_account', label: 'Корсчёт',       ph: '20 цифр' },
+      { key: 'bank_name',         label: 'Название банка', ph: '' },
       { key: 'address',           label: 'Адрес',         ph: '' },
     ];
     const rows = fields.map(f => `

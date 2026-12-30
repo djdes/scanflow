@@ -11,6 +11,8 @@ export interface Supplier {
   bank_bic: string;
   bank_corr_account: string | null;
   bank_name: string | null;
+  contract_number: string | null;
+  contract_date: string | null;
   address: string | null;
   verified: number;
   source: string | null;
@@ -32,6 +34,8 @@ export interface CreateSupplierInput {
   bank_bic: string;
   bank_corr_account?: string | null;
   bank_name?: string | null;
+  contract_number?: string | null;
+  contract_date?: string | null;
   address?: string | null;
   verified?: number;
   source?: string | null;
@@ -58,6 +62,7 @@ export interface ListOptions {
 const SUPPLIER_UPDATE_COLUMNS = new Set<string>([
   'name', 'kpp', 'account', 'bank_bic', 'bank_corr_account',
   'bank_name', 'address', 'verified', 'source', 'notes', 'last_used_at',
+  'contract_number', 'contract_date',
   'verification_source', 'verified_at', 'verification_fingerprint', 'verification_risk',
 ]);
 
@@ -74,8 +79,8 @@ export const supplierRepo = {
 
   async create(input: CreateSupplierInput, ownerUserId: number): Promise<Supplier> {
     await getDb().prepare(`
-      INSERT INTO supplier_cards (owner_user_id, inn, name, kpp, account, bank_bic, bank_corr_account, bank_name, address, verified, source, notes)
-      VALUES (:owner_user_id, :inn, :name, :kpp, :account, :bank_bic, :bank_corr_account, :bank_name, :address, :verified, :source, :notes)
+      INSERT INTO supplier_cards (owner_user_id, inn, name, kpp, account, bank_bic, bank_corr_account, bank_name, address, verified, source, notes, contract_number, contract_date)
+      VALUES (:owner_user_id, :inn, :name, :kpp, :account, :bank_bic, :bank_corr_account, :bank_name, :address, :verified, :source, :notes, :contract_number, :contract_date)
     `).run({
       owner_user_id: ownerUserId,
       inn: input.inn,
@@ -85,6 +90,8 @@ export const supplierRepo = {
       bank_bic: input.bank_bic,
       bank_corr_account: input.bank_corr_account ?? null,
       bank_name: input.bank_name ?? null,
+      contract_number: input.contract_number ?? null,
+      contract_date: input.contract_date ?? null,
       address: input.address ?? null,
       verified: input.verified ?? 0,
       source: input.source ?? null,
@@ -119,6 +126,7 @@ export const supplierRepo = {
     const patch: Partial<CreateSupplierInput> = {};
     for (const [k, raw] of Object.entries(input)) {
       if (k === 'inn') continue;
+      if (k === 'bank_name' && existing.bank_bic && existing.bank_bic !== input.bank_bic) continue;
       if (raw == null || raw === '') continue;
       const current = (existing as unknown as Record<string, unknown>)[k];
       if (current == null || current === '') {

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { userRepo } from '../../database/repositories/userRepo';
+import { DEFAULT_PURPOSE_TEMPLATE, effectivePurposeTemplate } from '../../sber/purposeTemplate';
 import { sendNotification, smtpConfigured } from '../../utils/mailer';
 import { sendMessage, getMe, getUpdates } from '../../notifications/telegram/telegramClient';
 import {
@@ -413,7 +414,7 @@ router.post('/lookup-telegram-chat-id', async (req: Request, res: Response) => {
 router.get('/sber-template', async (req: Request, res: Response) => {
   if (!req.user) { res.status(401).json({ error: 'Нужно войти заново' }); return; }
   const template = await userRepo.getPurposeTemplate(req.user.id);
-  res.json({ template });
+  res.json({ template: effectivePurposeTemplate(template), default_template: DEFAULT_PURPOSE_TEMPLATE });
 });
 
 // PATCH /api/profile/sber-template — обновить шаблон
