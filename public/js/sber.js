@@ -7,7 +7,7 @@ const Sber = {
     const q = new URLSearchParams((window.location.hash.split('?')[1]) || '');
     if (q.get('sber') === 'connected') App.notify('Сбербанк подключён — доступ будет обновляться автоматически', 'success');
     if (q.get('sber') === 'error') App.notify(`Вход через Сбербанк не удался: ${q.get('sber_error') || 'неизвестная ошибка'}`, 'error');
-    if (q.get('sber')) history.replaceState(null, '', '#/sber');
+    if (q.get('sber')) history.replaceState(history.state, '', '#/sber');
     const res = await App.api('/sber/status');
     this.state.status = await res.json();
     this.renderConnectPage();

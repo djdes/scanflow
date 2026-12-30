@@ -1,4 +1,4 @@
-/* global App */
+/* global App, SessionView, ViewPosition */
 // API key persists in localStorage so the user doesn't have to re-enter it
 // after closing the tab (critical for mobile, where the OS regularly kills
 // background tabs). Session-scoped storage was too aggressive for an internal
@@ -6,9 +6,7 @@
 // Previous sessionStorage values are still read as a fallback during the
 // transition period.
 const App = {
-  apiKey: localStorage.getItem('apiKey')
-    || sessionStorage.getItem('apiKey')
-    || '',
+  apiKey: SessionView.readKey(),
   baseUrl: '/api',
   _activeRequests: 0,
 
@@ -58,26 +56,9 @@ const App = {
   },
 
   async api(path, options = {}) {
-    const headers = { 'X-API-Key': this.apiKey, ...options.headers };
-    if (options.body && typeof options.body === 'object' && !(options.body instanceof FormData)) {
-      headers['Content-Type'] = 'application/json';
-      options.body = JSON.stringify(options.body);
-    }
     this._progressStart();
     try {
-      const send = async () => {
-        try { return await fetch(this.baseUrl + path, { ...options, headers: { ...headers, ...window.UiGuard?.headers() } }); }
-        catch { throw this.networkError(); }
-      };
-      let res = await send();
-      if (res.status === 401) {
-        // 401 = ключ устарел/удалён. Уходим на лендинг, там единая форма входа.
-        this.logout('Вход устарел. Войдите ещё раз.');
-        throw new Error('Unauthorized');
-      }
-      // Сервер просит код из письма (защита от копирования) — после ввода повторяем запрос.
-      if (await window.UiGuard?.passCheck(res, { apiKey: this.apiKey, onLogout: () => this.logout() })) res = await send();
-      return res;
+      return await SessionView.request(this, path, options);
     } finally {
       this._progressStop();
     }
@@ -181,13 +162,22 @@ const App = {
   renderSectionTabs(group, active) {
     const host = document.getElementById('section-tabs');
     if (!host) return;
-    if (!group) { host.hidden = true; host.innerHTML = ''; return; }
+    if (!group) { host.hidden = true; return; }
     const tabs = group.nav === 'settings' && (this.canEditTranslations || this.canManageLanguages)
       ? [...group.tabs, ['translations', '#/translations', window.SfI18n ? window.SfI18n.t('nav.translations', null, 'Языки и переводы') : 'Языки и переводы']]
       : group.tabs;
-    host.setAttribute('aria-label', group.label);
-    host.innerHTML = tabs.map(([key, href, label]) =>
-      `<a href="${href}" class="section-tab${key === active ? ' active' : ''}"${key === active ? ' aria-current="page"' : ''}>${this.esc(label)}</a>`).join('');
+    if (host.dataset.group !== group.nav || host.childElementCount !== tabs.length) {
+      host.dataset.group = group.nav;
+      host.setAttribute('aria-label', group.label);
+      host.innerHTML = tabs.map(([, href, label]) =>
+        `<a href="${href}" class="section-tab">${this.esc(label)}</a>`).join('');
+    }
+    tabs.forEach(([key], index) => {
+      const link = host.children[index];
+      link.classList.toggle('active', key === active);
+      if (key === active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
     host.hidden = false;
     this.revealActiveTab(host, '.section-tab.active');
   },
@@ -197,6 +187,7 @@ const App = {
     const cur = host && host.querySelector(selector);
     if (!cur || host.scrollWidth <= host.clientWidth) return;
     const offset = cur.getBoundingClientRect().left - host.getBoundingClientRect().left + host.scrollLeft;
+    if (offset >= host.scrollLeft && offset + cur.offsetWidth <= host.scrollLeft + host.clientWidth) return;
     host.scrollLeft = Math.max(0, offset - (host.clientWidth - cur.offsetWidth) / 2);
   },
 
@@ -205,7 +196,7 @@ const App = {
     const toggle = document.getElementById('nav-toggle');
     const mobile = window.matchMedia('(max-width: 900px)').matches;
     const expanded = mobile && open;
-    if (!expanded && sidebar?.contains(document.activeElement) && mobile) toggle?.focus();
+    if (!expanded && sidebar?.contains(document.activeElement) && mobile) toggle?.focus({ preventScroll: true });
     sidebar?.classList.toggle('is-open', expanded);
     if (sidebar) sidebar.inert = mobile && !expanded;
     toggle?.setAttribute('aria-expanded', String(expanded));
@@ -215,12 +206,52 @@ const App = {
     document.body.classList.toggle('sidebar-open', expanded);
     const main = document.getElementById('app-main');
     if (main) main.inert = expanded;
-    if (expanded) (sidebar?.querySelector('a[aria-current="page"]') || sidebar?.querySelector('a'))?.focus();
+    if (expanded) (sidebar?.querySelector('a[aria-current="page"]') || sidebar?.querySelector('a'))?.focus({ preventScroll: true });
   },
 
-  route() {
+  route(initialProfile) {
+    if (SessionView.leaving) return;
+    let hash = location.hash.split('?')[0];
+    if (!hash || hash === '#/') hash = '#/invoices';
+    if (hash === '#/camera') {
+      hash = '#/upload';
+      history.replaceState(history.state, '', hash);
+    }
+    if (hash.startsWith('#/invoices/') && (!/^#\/invoices\/[1-9]\d*$/.test(hash) || !Number.isSafeInteger(Number(hash.split('/')[2])))) {
+      this.notify('Некорректный ID накладной', 'error');
+      hash = '#/invoices';
+      history.replaceState(history.state, '', hash);
+    }
+    // «К накладным» и Esc возвращают туда же, откуда открыли карточку,
+    // в том числе после просмотра нескольких соседних документов.
+    let top = this._routeHash === hash ? window.scrollY : 0;
+    if (hash.startsWith('#/invoices/')) {
+      if (history.state?.sfView) this._listY = history.state.sfListY;
+      else if (this._routeHash === '#/invoices') this._listY = window.scrollY;
+    } else {
+      if (hash === '#/invoices' && this._listY != null) top = this._listY;
+      this._listY = null;
+    }
+    this._routeHash = hash;
+    const origin = this._listY == null ? null : { sfListY: this._listY };
+    const ready = ViewPosition.enter(() => this.renderRoute(hash, initialProfile), top, origin);
+    ready?.catch(e => {
+      if (hash === this._routeHash && e.status !== 401) this.notify(e.message, 'error');
+    });
+  },
+
+  showSection(name, tab = name) {
+    const target = document.getElementById('view-' + name);
+    document.querySelectorAll('main > section').forEach(section => {
+      section.style.display = section === target ? 'block' : 'none';
+    });
+    if (tab) this.activateNavTab(tab);
+    else this.renderSectionTabs(null);
+    return target;
+  },
+
+  renderRoute(hash, initialProfile) {
     if (typeof InvoicePhotoViewer !== 'undefined') InvoicePhotoViewer.close();
-    const hash = (window.location.hash || '#/invoices').split('?')[0];
     if (typeof UnitCost !== 'undefined') UnitCost.stopFeed();
     if (!/^#\/invoices\/\d+$/.test(hash)) Invoices._currentInvoiceId = null;
     document.body.classList.remove('has-bulk-bar');
@@ -229,9 +260,6 @@ const App = {
     if (typeof InvoiceCard !== 'undefined') InvoiceCard.closeMenu();
     // Close the mobile nav drawer on every navigation.
     this.setNavigationOpen(false);
-    // Hide all sections
-    document.querySelectorAll('main > section').forEach(s => s.style.display = 'none');
-    this.renderSectionTabs(null);
 
     // Страницы накладных (список и карточка) — «широкие»: там таблицы на 10
     // колонок, и в общие 1200px они не влезали, хотя справа пустовало место.
@@ -242,7 +270,7 @@ const App = {
     const wideRoute = !hash || hash === '#/' || hash.startsWith('#/invoices') || hash === '#/queue' || hash.startsWith('#/analytics') || hash === '#/translations';
     document.getElementById('app-main')?.classList.toggle('main--wide', wideRoute);
     // Remove active tab
-    document.querySelectorAll('nav a').forEach((a) => {
+    document.querySelectorAll('#app-primary-nav a.active').forEach((a) => {
       a.classList.remove('active');
       a.removeAttribute('aria-current');
     });
@@ -261,101 +289,68 @@ const App = {
     }
 
     if (hash.startsWith('#/invoices/')) {
-      document.getElementById('view-invoices').style.display = 'block';
-      this.activateNavTab('invoice-detail');
-      const id = parseInt(hash.split('/')[2]);
-      if (!Number.isFinite(id) || id <= 0) {
-        this.notify('Некорректный ID накладной', 'error');
-        this.navigate('#/invoices');
-        return;
-      }
-      Invoices.showDetail(id);
-    } else if (hash === '#/invoices' || hash === '#/' || hash === '') {
-      document.getElementById('view-invoices').style.display = 'block';
-      this.activateNavTab('invoices');
-      Invoices.showList();
+      this.showSection('invoices', 'invoice-detail');
+      return Invoices.showDetail(Number(hash.split('/')[2]));
     } else if (hash === '#/upload') {
-      document.getElementById('view-upload').style.display = 'block';
-      this.activateNavTab('upload');
-      Upload.init();
+      this.showSection('upload');
+      return Upload.init();
     } else if (hash === '#/onboarding') {
-      document.getElementById('view-onboarding').style.display = 'block';
-      if (window.Onboarding) Onboarding.show();
-    } else if (hash === '#/camera') {
-      // Legacy bookmark — редирект на объединённую страницу /#/upload
-      this.navigate('#/upload');
-      return;
+      this.showSection('onboarding', null);
+      return window.Onboarding?.show();
     } else if (hash === '#/mappings') {
-      document.getElementById('view-mappings').style.display = 'block';
-      this.activateNavTab('mappings');
-      Mappings.load();
+      this.showSection('mappings');
+      return Mappings.load();
     } else if (hash === '#/new-items') {
-      document.getElementById('view-new-items').style.display = 'block';
-      this.activateNavTab('new-items');
-      NewItems.load();
+      this.showSection('new-items');
+      return NewItems.load();
     } else if (hash === '#/queue') {
-      document.getElementById('view-queue').style.display = 'block';
-      this.activateNavTab('queue');
-      Queue.load();
+      this.showSection('queue');
+      return Queue.load();
     } else if (hash.startsWith('#/analytics/quality')) {
       // Аналитика (п.7): качество накладных по поставщикам.
-      document.getElementById('view-analytics-quality').style.display = 'block';
-      this.activateNavTab('analytics-quality');
-      Analytics.loadQuality();
+      this.showSection('analytics-quality');
+      return Analytics.loadQuality();
     } else if (hash.startsWith('#/analytics/prices')) {
       // Аналитика (п.11): закупочные цены; позиция — #/analytics/prices/<guid>.
-      document.getElementById('view-analytics-prices').style.display = 'block';
-      this.activateNavTab('analytics-prices');
-      Analytics.loadPrices(hash);
+      this.showSection('analytics-prices');
+      return Analytics.loadPrices(hash);
     } else if (hash === '#/suppliers') {
-      document.getElementById('view-suppliers').style.display = 'block';
-      this.activateNavTab('suppliers');
-      Suppliers.load();
+      this.showSection('suppliers');
+      return Suppliers.load();
     } else if (hash === '#/learning') {
-      document.getElementById('view-learning').style.display = 'block';
-      this.activateNavTab('learning');
-      Learning.load();
+      this.showSection('learning');
+      return Learning.load();
     } else if (hash.startsWith('#/sber')) {
-      document.getElementById('view-sber').style.display = 'block';
-      this.activateNavTab('sber');
-      Sber.load();
+      this.showSection('sber');
+      return Sber.load();
     } else if (hash === '#/integrations-log') {
-      document.getElementById('view-integrations-log').style.display = 'block';
-      this.activateNavTab('integrations-log');
-      IntegrationsLog.load();
+      this.showSection('integrations-log');
+      return IntegrationsLog.load();
     } else if (hash === '#/trash') {
-      document.getElementById('view-trash').style.display = 'block';
-      this.activateNavTab('trash');
-      Trash.load();
+      this.showSection('trash');
+      return Trash.load();
     } else if (hash.startsWith('#/operations')) {
       // «Приём документов» и «Подключение 1С» — вкладки «Настроек», рисует их Operations.
       const sub = hash.split('/')[2] || '';
       const embedded = ['channels', 'onec'].includes(sub);
-      const section = document.getElementById('view-operations');
-      section.style.display = 'block';
+      const section = this.showSection('operations', embedded ? `ops-${sub}` : 'operations');
       section.classList.toggle('ops-embedded', embedded);
-      this.activateNavTab(embedded ? `ops-${sub}` : 'operations');
-      Operations.open(embedded ? sub : (Operations.EMBEDDED.includes(Operations.activeTab) ? 'control' : Operations.activeTab));
+      return Operations.open(embedded ? sub : (Operations.EMBEDDED.includes(Operations.activeTab) ? 'control' : Operations.activeTab));
     } else if (hash === '#/settings') {
-      document.getElementById('view-settings').style.display = 'block';
-      this.activateNavTab('settings');
-      Settings.load();
+      this.showSection('settings');
+      return Settings.load();
     } else if (hash === '#/translations') {
-      document.getElementById('view-translations').style.display = 'block';
-      this.activateNavTab('translations');
-      if (window.Translations) Translations.open();
-    } else if (hash === '#/billing' || hash.startsWith('#/billing?')) {
-      document.getElementById('view-billing').style.display = 'block';
-      this.activateNavTab('billing');
-      Billing.load();
+      this.showSection('translations');
+      return window.Translations?.open();
+    } else if (hash === '#/billing') {
+      this.showSection('billing');
+      return Billing.load();
     } else if (hash === '#/profile') {
-      document.getElementById('view-profile').style.display = 'block';
-      this.activateNavTab('profile');
-      Profile.init();
+      this.showSection('profile');
+      return Profile.init(initialProfile);
     } else {
-      document.getElementById('view-invoices').style.display = 'block';
-      this.activateNavTab('invoices');
-      Invoices.showList();
+      this.showSection('invoices');
+      return Invoices.showList();
     }
   },
 
@@ -395,6 +390,7 @@ const App = {
   },
 
   notify(message, type = 'info') {
+    if (SessionView.leaving) return;
     const container = document.getElementById('notifications');
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
@@ -403,10 +399,13 @@ const App = {
     setTimeout(() => { toast.remove(); }, 4000);
   },
 
-  // Logout — clears creds, sends user back to the landing page where the
-  // unified login form lives. Optional reason is shown via ?login=1&reason=...
-  // No-op kept for compatibility with the on-page "Выйти" button.
+  expireSession(reason) {
+    this.logout(reason);
+  },
+
   logout(reason) {
+    if (SessionView.leaving) return;
+    SessionView.leave();
     this.apiKey = '';
     localStorage.removeItem('apiKey');
     sessionStorage.removeItem('apiKey');
@@ -417,7 +416,9 @@ const App = {
     // adminUsername оставляем — пригодится для prefill в форме входа.
     const params = new URLSearchParams({ login: '1' });
     if (reason) params.set('reason', reason);
-    window.location.replace('/?' + params.toString());
+    // После явного выхода другой человек не должен попасть в прежнюю накладную.
+    const target = reason && /^#\/[a-z0-9]/i.test(location.hash) ? location.hash : '';
+    window.location.replace('/?' + params.toString() + target);
   },
 
   async impersonateUser(userId) {
@@ -441,8 +442,7 @@ const App = {
       localStorage.setItem('impersonationProof', target.impersonationProof || '');
       localStorage.setItem('adminUsername', target.username || '');
       localStorage.setItem('adminRole', target.role || 'user');
-      window.location.hash = '#/invoices';
-      window.location.reload();
+      SessionView.switchAccount('#/invoices');
     } catch (e) {
       this.notify('Ошибка: ' + e.message, 'error');
     }
@@ -460,12 +460,11 @@ const App = {
         localStorage.setItem('apiKey', saved.apiKey);
         localStorage.setItem('adminUsername', saved.username || 'admin');
         localStorage.setItem('adminRole', saved.role || 'admin');
-        window.location.hash = '#/settings';
-        window.location.reload();
+        SessionView.switchAccount('#/settings');
       }
     } catch (e) {
       localStorage.removeItem('superadminSession');
-      window.location.reload();
+      SessionView.switchAccount('#/settings');
     }
   },
 
@@ -490,8 +489,16 @@ const App = {
   },
 
   init() {
-    this.renderImpersonationBanner();
-    window.addEventListener('hashchange', () => this.route());
+    if (window.sfOpeningLogin) return;
+    // В другой вкладке могли выйти между проверкой в <head> и загрузкой app.js.
+    if (this.apiKey === '') return location.replace('/?login=1');
+    SessionView.watch(this);
+    if (SessionView.leaving) return;
+    ViewPosition.start();
+    document.querySelector('#app > .skip-link')?.addEventListener('click', event => {
+      event.preventDefault();
+      document.getElementById('app-main').focus({ preventScroll: true });
+    });
 
     // The left panel becomes a dismissible drawer on phones and tablets.
     const navToggle = document.getElementById('nav-toggle');
@@ -553,45 +560,55 @@ const App = {
       }
     });
 
-    if (this.apiKey) {
-      // Optimistic: render the app immediately. If the stored key is invalid
-      // the very next API call will 401 and api() will redirect to /?login=1.
-      const appEl = document.getElementById('app');
-      if (appEl) appEl.style.display = 'block';
-      if (typeof Upload !== 'undefined') Upload.init();
-      if (typeof RecognitionQueue !== 'undefined') RecognitionQueue.refresh();
-      window.UiGuard?.armTrap(this.apiKey);
-      const profile = this.apiJson('/profile');
-      if (window.SfI18n) {
-        window.SfI18n.init('cabinet', profile).then(() => {
-          window.SfI18n.mountPersonalSelect('sidebar-lang-slot');
-        });
-      }
-      profile.then((res) => {
-        const d = (res && res.data) || {};
-        this.canEditTranslations = Boolean(d.can_edit_translations);
-        this.canManageLanguages = Boolean(d.can_manage_languages);
-        const curHash = (window.location.hash || '').split('?')[0];
-        if (curHash === '#/settings' || curHash === '#/translations' || curHash === '#/sber' || curHash === '#/integrations-log' || curHash.startsWith('#/operations/')) {
-          this.activateNavTab(curHash === '#/translations' ? 'translations' : curHash.replace('#/', '').replace('operations/', 'ops-'));
-        }
-      }).catch(() => {});
-      this.route();
-      // Onboarding gate: для новых аккаунтов без накладных и без подключённого
-      // Сбера перевести на #/onboarding. У существующих пользователей с
-      // данными shouldShow() сам поставит флаг «done» и больше не дёргает.
-      const hash = window.location.hash || '';
-      const inWizard = hash.startsWith('#/onboarding');
-      const onListOrEmpty = !hash || hash === '#/' || hash === '#/invoices';
-      if (window.Onboarding && !inWizard && onListOrEmpty) {
-        Onboarding.shouldShow().then((show) => {
-          if (show) this.navigate('#/onboarding');
-        });
-      }
-    } else {
-      // No api-key — uniformly bounce to the landing's login flow.
-      window.location.replace('/?login=1');
+    return this.openCabinet();
+  },
+
+  // При первом открытии выбор экрана, подсказка и список используют один ответ.
+  invoiceStats() {
+    if (this.ready) return this.apiJson('/invoices/stats');
+    return this._initialStats ||= this.apiJson('/invoices/stats');
+  },
+
+  async openCabinet() {
+    const error = document.getElementById('sf-entry-error');
+    error.hidden = true;
+    let profile;
+    try {
+      profile = await this.apiJson('/profile', { timeoutMs: 12000 });
+      if (!profile?.data) throw this.networkError();
+    } catch (e) {
+      if (SessionView.leaving) return;
+      error.querySelector('p').textContent = e.message;
+      document.getElementById('sf-entry-retry').onclick = () => this.openCabinet();
+      error.hidden = false;
+      return;
     }
+
+    this.canEditTranslations = Boolean(profile.data.can_edit_translations);
+    this.canManageLanguages = Boolean(profile.data.can_manage_languages);
+    const initialHash = location.hash;
+    const onList = ['', '#/', '#/invoices'].includes(initialHash);
+    const wizard = onList && window.Onboarding && Onboarding.shouldShow();
+    const language = window.SfI18n?.init('cabinet', profile).then(() => {
+      window.SfI18n.mountPersonalSelect('sidebar-lang-slot');
+    }).catch(() => {});
+    const [showWizard] = await Promise.all([SessionView.briefly(wizard), SessionView.briefly(language)]);
+    if (SessionView.leaving) return;
+    if (showWizard && initialHash === location.hash) history.replaceState(null, '', '#/onboarding');
+    this.renderImpersonationBanner();
+    document.getElementById('app').style.display = 'block';
+    if (typeof Upload !== 'undefined') Upload.init();
+    if (typeof RecognitionQueue !== 'undefined') RecognitionQueue.refresh();
+    window.UiGuard?.armTrap(this.apiKey);
+    window.addEventListener('hashchange', event => {
+      if (event.newURL === location.href) this.route();
+    });
+    try {
+      this.route(profile);
+      this.ready = true;
+      this._initialStats = null;
+      if (ViewPosition.entry?.restoring) await SessionView.briefly(ViewPosition.entry.restoring.catch(() => {}));
+    } finally { SessionView.reveal(); }
   },
 
   formatDate(dateStr) {

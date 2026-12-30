@@ -39,7 +39,7 @@ const DATASET_NAME = 'promo-bundle';
  * (новое поле, новая вставка в <head>), иначе снимок, собранный прежним кодом
  * при тех же файлах public/, отдавался бы и дальше.
  */
-const BUNDLE_FORMAT = 7; // 7: региональные страницы СНГ, OG PNG, локализованные RSS/llms.txt/VTT; 6: JSON-LD и даты блога локализуются
+const BUNDLE_FORMAT = 8; // 8: состояние входа в <head> до первой отрисовки лендинга.
 
 export interface ScanflowPromoBundle {
   landingHtml: string;
@@ -129,6 +129,20 @@ export function computePromoSourceSignature(
   return h.digest('hex').slice(0, 24);
 }
 
+// Только выбор начального вида. Ключ не вставляется в HTML, один и тот же
+// кешированный документ подходит гостю и вошедшему пользователю.
+const ENTRY_SCRIPT = `<script>
+  (function () {
+    var root = document.documentElement;
+    if ((history.state && history.state.sfLogin) || new URLSearchParams(location.search).get('login') === '1' || /^#\\/[a-z0-9]/i.test(location.hash)) {
+      root.classList.add('sf-login-entry');
+    }
+    try {
+      if (localStorage.getItem('apiKey') || sessionStorage.getItem('apiKey')) root.classList.add('sf-known');
+    } catch (e) {}
+  })();
+</script>`;
+
 export function buildPromoBundleFromDiskSources(
   publicDir: string = path.resolve(process.cwd(), 'public'),
   env: NodeJS.ProcessEnv = process.env
@@ -138,7 +152,8 @@ export function buildPromoBundleFromDiskSources(
   const articles = loadArticles(path.join(publicDir, 'blog', 'articles.json'));
 
   const rawLanding = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
-  const withPreview = renderPreviewHtml(rawLanding, articles) || rawLanding;
+  const withPreview = (renderPreviewHtml(rawLanding, articles) || rawLanding)
+    .replace('</head>', ENTRY_SCRIPT + '\n</head>');
   const landingHtml = injectMarkdownAlternateLink(
     ensureMainContentId(applyHeroVariants(injectSiteConfig(withPreview, cfg), cfg)),
     `${SITE}/index.md`

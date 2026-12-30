@@ -180,7 +180,7 @@ const UnitCost = {
     if (!row) return;
     Invoices.switchTab('items');
     row.classList.add('unit-cost-highlight');
-    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
     row.querySelector('.unit-cost-open')?.focus({ preventScroll: true });
   },
 };

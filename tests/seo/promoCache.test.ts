@@ -38,6 +38,18 @@ afterAll(() => {
 });
 
 describe('ScanFlow promo JSON snapshot cache & AI capabilities (0 DB SELECT)', () => {
+  it('prepares the requested login view before painting the landing in each locale', async () => {
+    const redirect = await request(app).get('/en/?login=1&mode=register').expect(308);
+    expect(redirect.headers.location).toBe('/en?login=1&mode=register');
+    for (const url of ['/?login=1', redirect.headers.location]) {
+      const { text } = await request(app).get(url).expect(200);
+      const head = text.split('</head>')[0];
+      expect(head).toContain("classList.add('sf-login-entry')");
+      expect(head).toContain("classList.add('sf-known')");
+      expect(text).toContain('id="login-modal"');
+    }
+  });
+
   it('serves the blog RSS feed and links it from blog pages', async () => {
     const rss = await request(app).get('/blog/rss.xml');
     expect(rss.status).toBe(200);

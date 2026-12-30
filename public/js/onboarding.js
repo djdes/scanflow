@@ -63,9 +63,9 @@ const Onboarding = {
     // бы навязчивее самой плашки, поэтому глушим и его.
     if (this.isBannerHidden()) return false;
     try {
-      const stats = await App.apiJson('/invoices/stats').catch(() => null);
-      const hasInvoices = stats && stats.data && (stats.data.total || 0) > 0;
-      return !hasInvoices;
+      const stats = await App.invoiceStats();
+      // Ошибка сети — не признак нового аккаунта.
+      return stats?.data?.total === 0;
     } catch (e) {
       return false;
     }
@@ -78,7 +78,7 @@ const Onboarding = {
     let hasInvoices = false;
     let sberConnected = false;
     try {
-      const stats = await App.apiJson('/invoices/stats').catch(() => null);
+      const stats = await App.invoiceStats().catch(() => null);
       hasInvoices = !!(stats && stats.data && (stats.data.total || 0) > 0);
     } catch { /* swallow */ }
     try {
@@ -206,7 +206,7 @@ const Onboarding = {
   // Public entry — вызывается из App.route() для хеша #/onboarding.
   show() {
     this.bind();
-    this.render();
+    return this.render();
   },
 
   // Sticky-баннер на остальных страницах дашборда — показывает прогресс
@@ -237,7 +237,7 @@ const Onboarding = {
       const before = JSON.stringify(this._state);
       await this.refreshState();
       const after = JSON.stringify(this._state);
-      if (before !== after) this._paintBanner();
+      if (before !== after && !location.hash.startsWith('#/onboarding')) this._paintBanner();
     } catch { /* swallow */ }
   },
 
@@ -247,7 +247,7 @@ const Onboarding = {
     if (!banner) return;
     // Гонка: второй paint в renderBanner идёт ПОСЛЕ await refreshState(), и
     // если пользователь успел нажать × за это время — мы бы вернули плашку.
-    if (this.isBannerHidden()) {
+    if (this.isDone() || this.isBannerHidden()) {
       banner.hidden = true;
       return;
     }

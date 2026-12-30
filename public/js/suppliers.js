@@ -215,17 +215,26 @@ const Suppliers = {
 
   async refresh() {
     const request = ++this._request;
+    const wrap = document.getElementById('suppliers-table-wrap');
+    if (!this._loaded) wrap.innerHTML = '<p class="muted" role="status">Загружаем поставщиков…</p>';
     const params = new URLSearchParams();
     if (this.state.q) params.set('q', this.state.q);
     try {
       const { suppliers } = await App.apiJson('/suppliers?' + params);
       if (request !== this._request) return;
-      const restore = ViewPosition.capture(document.getElementById('suppliers-table-wrap'));
+      const restore = ViewPosition.capture(wrap);
       this.state.items = suppliers;
       this.render();
+      this._loaded = true;
       restore();
     } catch (e) {
-      if (request === this._request) App.notify('Не удалось обновить поставщиков: ' + e.message, 'error');
+      if (request !== this._request || e.status === 401) return;
+      if (!this._loaded) {
+        wrap.innerHTML = '<div class="empty-state" role="alert">Не удалось загрузить поставщиков. <button type="button" class="btn btn-outline btn-sm">Повторить</button></div>';
+        wrap.querySelector('button').onclick = () => this.refresh();
+      } else if (wrap.getClientRects().length) {
+        App.notify('Не удалось обновить поставщиков: ' + e.message, 'error');
+      }
     }
   },
 

@@ -201,6 +201,10 @@
     cursor: pointer;
   }
   body.sidebar-open { overflow: hidden; }
+  @supports selector(html:has(body.sidebar-open)) {
+    html:has(body.sidebar-open) { overflow-y: hidden; }
+    body.sidebar-open { overflow: clip; }
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .app-sidebar { transition: none; }

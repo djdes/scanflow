@@ -50,6 +50,17 @@ describe('Мобильное приложение /m/', () => {
     expect(res.headers['cache-control']).toBe('no-cache');
   });
 
+  it('проверка входа и восстановление прокрутки входят в офлайн-оболочку', async () => {
+    const shell = await request(app).get('/m/').expect(200);
+    const sw = await request(app).get('/sw.js').expect(200);
+    for (const file of ['/css/session-view.css', '/js/session-view.js', '/js/view-position.js']) {
+      expect(sw.text).toContain(file);
+      expect(shell.text).toContain(file);
+      expect(shell.text.indexOf(file)).toBeLessThan(shell.text.indexOf('/js/mobile.js'));
+      await request(app).get(file).expect(200);
+    }
+  });
+
   it('отдаёт сканер QR для экрана входа', async () => {
     const shell = await request(app).get('/m/').expect(200);
     expect(shell.text).toContain('/js/phone-qr-decoder.js');

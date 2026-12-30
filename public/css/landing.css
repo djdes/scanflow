@@ -444,6 +444,9 @@ body.menu-open { overflow: hidden; }
 /* hidden-атрибут перебивается inline-flex выше — возвращаем приоритет встроенному `hidden`. */
 .btn-with-icon[hidden],
 [data-auth-state][hidden] { display: none; }
+/* До запуска landing.js шапка уже показывает нужную кнопку. */
+html.js.sf-known .header-actions [data-auth-state="out"] { display: none; }
+html.js.sf-known .header-actions [data-auth-state="in"] { display: inline-flex; }
 
 /* ========== Шапка: плавающая «таблетка» ========== */
 
@@ -4046,14 +4049,41 @@ main > .cta { padding-bottom: var(--s-900); }
 
 /* ========== Окно входа и регистрации ========== */
 
+html:has(body.landing) { scrollbar-gutter: stable; }
+
+/* Переход из кабинета сразу на форму. Не показываем на один кадр главную,
+   пока грузится скрипт. Без JS остаётся обычная видимая страница. */
+html.js.sf-login-entry body > :not(.login-modal) { visibility: hidden; }
+html.js.sf-login-entry::before {
+  content: "ScanFlow";
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 1.25rem;
+  color: var(--text);
+  background: var(--bg);
+}
+html.js.sf-login-entry .login-modal__backdrop {
+  background: var(--bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: none;
+}
+html.js.sf-login-entry .login-modal__card { animation: none; }
+
 .login-modal {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
   display: none;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   padding: var(--s-200);
+  /* Фиксируем верх по высоте формы входа. Ошибки и смена вкладки
+     увеличивают карточку вниз, поля и кнопки не уезжают из-под пальца. */
+  padding-top: max(var(--s-200), calc(50dvh - 17.5rem));
 }
 
 .login-modal.open { display: flex; }
@@ -4076,8 +4106,9 @@ main > .cta { padding-bottom: var(--s-900); }
   position: relative;
   width: 100%;
   max-width: 420px;
-  max-height: calc(100dvh - var(--s-400));
+  max-height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--s-400);
   border: 1px solid var(--border);
   border-radius: var(--r-3xl);
@@ -4252,6 +4283,8 @@ main > .cta { padding-bottom: var(--s-900); }
 .auth-field__toggle .ico[hidden] { display: none; }
 
 .login-modal__error {
+  scroll-margin-block: var(--s-100);
+  overflow-wrap: anywhere;
   padding: var(--s-75) var(--s-100);
   border-radius: var(--r-xl);
   background: var(--danger-soft);
@@ -4285,6 +4318,22 @@ main > .cta { padding-bottom: var(--s-900); }
 .login-modal__icon--done { background: var(--accent); color: var(--on-accent); }
 
 body.login-open { overflow: hidden; }
+
+@media (max-height: 620px) {
+  .login-modal { padding: var(--s-100); }
+  .login-modal__card { padding: var(--s-200) var(--s-300); }
+  .login-modal__close { top: var(--s-50); right: var(--s-100); }
+  .login-modal__tabs { margin: var(--s-300) 0 var(--s-200); }
+  .login-modal__view:not([data-view="mail-sent"]) .login-modal__icon { display: none; }
+  .login-modal__sub, .auth-perks { margin-bottom: var(--s-100); }
+}
+@media (max-height: 500px) {
+  .login-modal__view[data-view="login"] .login-modal__sub { display: none; }
+  .login-modal__form { gap: var(--s-75); }
+}
+@media (max-width: 380px) {
+  .login-modal__hint > span[aria-hidden] { display: none; }
+}
 
 /* ========== Совместимость со страницами блога ========== */
 

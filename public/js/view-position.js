@@ -1,6 +1,63 @@
 // Снимок делаем перед синхронной отрисовкой, когда ответ уже пришёл.
 // Пока запрос в пути, пользователь может прокрутить страницу ещё на несколько экранов.
 const ViewPosition = {
+  // В истории может быть несколько посещений одного адреса с разной прокруткой.
+  // Снимаем позицию до скрытия текущего раздела. На pagehide менять history
+  // уже поздно, поэтому при перезагрузке берём последний снимок этой вкладки.
+  start() {
+    history.scrollRestoration = 'manual';
+    this.positions = new Map();
+    this.sequence = Date.now();
+    const key = 'sf-return:' + location.pathname;
+    try {
+      const last = JSON.parse(sessionStorage.getItem(key));
+      if (last && last.id === history.state?.sfView && Number.isFinite(last.y)) {
+        for (const [id, y] of last.previous || []) {
+          if (Number.isSafeInteger(id) && Number.isFinite(y)) this.positions.set(id, y);
+        }
+        this.positions.set(last.id, last.y);
+      }
+      sessionStorage.removeItem(key);
+    } catch { /* хранилище недоступно */ }
+    window.addEventListener('pagehide', () => {
+      if (this.entry && history.state?.sfView === this.entry.id) {
+        try {
+          // После F5 в карточке «Назад» возвращает к прежней записи списка.
+          // Храним только номера записей истории и координаты, без адресов и данных.
+          const previous = Array.from(this.positions).slice(-32);
+          sessionStorage.setItem(key, JSON.stringify({ id: this.entry.id, y: window.scrollY, previous }));
+        }
+        catch { /* без хранилища работают переходы внутри приложения */ }
+      }
+    });
+  },
+
+  reset() {
+    this.positions.clear();
+    this.entry = null;
+  },
+
+  enter(render, defaultY = 0, entryState) {
+    if (this.entry) this.positions.set(this.entry.id, window.scrollY);
+    const state = history.state;
+    const id = state?.sfView || ++this.sequence;
+    if (!state?.sfView) history.replaceState({ ...state, ...entryState, sfView: id }, '');
+    const entry = this.entry = { id };
+    const y = this.positions.get(id) ?? defaultY;
+    const ready = render();
+    if (y == null) return ready;
+
+    // У повторно открытого раздела таблица обычно уже есть в DOM. Если пока
+    // виден только короткий скелетон, ждём данные именно этого перехода.
+    const defer = y > 0 && ready?.then && y + window.innerHeight > document.documentElement.scrollHeight;
+    window.scrollTo(0, defer ? 0 : y);
+    if (!defer) return ready;
+    entry.restoring = ready.then(() => {
+      if (this.entry === entry && window.scrollY === 0) window.scrollTo(0, y);
+    });
+    return entry.restoring;
+  },
+
   invoices() {
     return this.capture(document.getElementById('invoices-tbody'), 'data-invoice-id');
   },

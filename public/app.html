@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" class="sf-starting">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -20,6 +20,14 @@
     // отрисовки, чтобы страница не «прыгала». Переключатель — внизу меню.
     (function () {
       var t = null;
+      // Прямая ссылка без входа. Маршрут остаётся во фрагменте и не уходит на сервер.
+      try {
+        if (!localStorage.getItem('apiKey') && !sessionStorage.getItem('apiKey')) {
+          window.sfOpeningLogin = true;
+          location.replace('/?login=1' + (/^#\/[a-z0-9]/i.test(location.hash) ? location.hash : ''));
+          return;
+        }
+      } catch (e) { /* обработка недоступного хранилища при запуске */ }
       try { t = localStorage.getItem('sf-text'); } catch (e) { /* приватный режим */ }
       if (t === 'l' || t === 'xl') document.documentElement.setAttribute('data-text', t);
     })();
@@ -27,6 +35,7 @@
   <link rel="stylesheet" href="/css/fonts.css">
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/sidebar.css">
+  <link rel="stylesheet" href="/css/session-view.css">
   <link rel="stylesheet" href="/css/billing.css">
   <link rel="stylesheet" href="/css/unit-cost.css">
   <link rel="stylesheet" href="/css/recognition-queue.css">
@@ -35,6 +44,15 @@
   <link rel="stylesheet" href="/css/translations.css">
 </head>
 <body>
+
+<div id="sf-entry" role="status" aria-label="Открываем ScanFlow">
+  <strong>ScanFlow</strong>
+  <div id="sf-entry-error" hidden>
+    <p></p>
+    <button class="btn btn-primary" type="button" id="sf-entry-retry">Повторить</button>
+    <button class="btn btn-outline" type="button" id="sf-entry-logout" onclick="App.logout()">Выйти</button>
+  </div>
+</div>
 
 <!-- Main App. Auth is handled on the landing (/) — if user lands here without
      a valid apiKey, app.js redirects to /?login=1 which opens the модалку. -->
@@ -195,6 +213,11 @@
       </div>
 
       <div id="invoice-detail" style="display:none">
+        <div class="card ic-load-error" role="alert">
+          <p>Не удалось открыть накладную.</p>
+          <button type="button" class="btn btn-primary" id="ic-retry">Повторить</button>
+          <a class="btn btn-outline" href="#/invoices">К накладным</a>
+        </div>
         <!-- Скелетон карточки: виден, пока грузится другая накладная (Invoices.showDetail),
              вместо прежней карточки, которая иначе мелькала и перерисовывалась кусками. -->
         <div class="ic-skeleton" id="ic-skeleton" aria-hidden="true">
@@ -768,7 +791,7 @@
       <div id="billing-content" aria-live="polite" aria-busy="false"></div>
     </section>
 
-    <section id="view-profile">
+    <section id="view-profile" class="profile-pending">
       <div class="section-header">
         <div>
           <h2>Профиль</h2>
@@ -779,6 +802,7 @@
         </span>
       </div>
 
+      <div id="profile-load-state" role="status" class="muted"></div>
       <div class="profile-grid">
         <div class="profile-col">
           <div class="card profile-card">
@@ -1222,6 +1246,7 @@
 <script src="/js/ui-guard.js"></script>
 <script src="/js/i18n.js"></script>
 <script src="/js/view-position.js"></script>
+<script src="/js/session-view.js"></script>
 <script src="/js/app.js"></script>
 <script src="/js/invoice-photo-viewer.js"></script>
 <script src="/js/invoices.js"></script>

@@ -81,7 +81,7 @@ const Operations = {
   // Открыть раздел: «Приём документов» и «Подключение 1С» живут во вкладках «Настроек».
   open(tab) {
     this.switchTab(tab);
-    if (!this.data) this.load();
+    if (!this.data) return this.load();
   },
 
   switchTab(tab, button) {

@@ -149,6 +149,8 @@
 | `public/mobile.html` | разметка всех экранов |
 | `public/js/mobile-core.js` | чистая логика: статусы словами телефона, тексты, форматы. Тесты — `tests/frontend/mobileCore.test.ts` |
 | `public/js/mobile.js` | экраны, переходы, вход и выход, прослойка `App` для общего загрузчика |
+| `public/js/session-view.js`, `public/css/session-view.css` | общий с кабинетом экран проверки входа. На телефоне при недоступности сети камера и очередь по-прежнему работают |
+| `public/js/view-position.js` | сохранение позиции при обновлении строк и возврате по истории, вместе с глубиной `history.state.m` |
 | `public/js/upload.js` | отправка фото: **общая с кабинетом** (сжатие `shrinkPhoto`, очередь в IndexedDB, повторы, обход WebKit 319985, метка входа `ownerTag`). Тесты — `tests/frontend/upload.test.ts` |
 | `public/js/share-inbox.js` | «Поделиться → ScanFlow»: присланные файлы на устройстве до отправки (общий для `sw.js` и страницы) |
 | `public/js/app-nudge.js` | плашка «Приложение для телефона» в полном кабинете (стили — `public/css/sidebar.css`) |

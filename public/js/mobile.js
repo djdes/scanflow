@@ -1,4 +1,4 @@
-/* global MobileCore, Upload, RecognitionQueue, ShareInbox, jsQR, ViewPosition */
+/* global MobileCore, Upload, RecognitionQueue, ShareInbox, jsQR, ViewPosition, SessionView */
 // Мобильное приложение /m/ (спек docs/superpowers/specs/2026-11-06-mobile-app-design.md).
 // Экраны: вход, главная, список, накладная. Отправку фото не пишем заново —
 // это upload.js кабинета (очередь в IndexedDB, повторы, обход WebKit 319985);
@@ -6,7 +6,7 @@
 
 // Прослойка: upload.js и recognition-queue.js ждут глобальный App кабинета.
 const App = {
-  apiKey: localStorage.getItem('apiKey') || '',
+  apiKey: SessionView.readKey(true),
   baseUrl: '/api',
 
   esc(s) {
@@ -15,38 +15,12 @@ const App = {
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   },
 
-  async api(path, options = {}) {
-    const headers = { 'X-API-Key': this.apiKey, ...options.headers };
-    let body = options.body;
-    if (body && typeof body === 'object' && !(body instanceof FormData)) {
-      headers['Content-Type'] = 'application/json';
-      body = JSON.stringify(body);
-    }
-    const send = async () => {
-      try { return await fetch(this.baseUrl + path, { ...options, headers: { ...headers, ...window.UiGuard?.headers() }, body }); }
-      catch { throw this.networkError(); }
-    };
-    let res = await send();
-    // Сервер просит код из письма (защита от копирования) — после ввода повторяем запрос.
-    if (await window.UiGuard?.passCheck(res, { apiKey: this.apiKey, onLogout: () => Mobile.logout() })) res = await send();
-    // 401 — ключ больше не действует; 403 «приостановлен» — аккаунт заблокирован
-    // (auth.ts). В обоих случаях работать дальше нельзя — на экран входа.
-    let signOut = res.status === 401 ? 'Войдите ещё раз.' : null;
-    if (res.status === 403) {
-      const body = await res.clone().json().then(b => b || {}, () => ({}));
-      const reason = String(body.error || '');
-      if (body.code === 'account_blocked' || body.error_code === 'accountBlocked' || /приостановлен/i.test(reason)) {
-        signOut = reason || 'Войдите ещё раз.';
-      }
-    }
-    if (signOut) {
-      Mobile.signedOut(signOut);
-      const err = new Error(signOut);
-      err.status = 401;
-      throw err;
-    }
-    return res;
+  api(path, options = {}) {
+    return SessionView.request(this, path, options);
   },
+
+  expireSession(message) { Mobile.signedOut(message); },
+  logout() { return Mobile.logout(); },
 
   // Текст ошибки, когда сервер не прислал своего: «HTTP 502» или «Failed to fetch»
   // человеку ничего не говорят (2026-11-23).
@@ -120,7 +94,10 @@ const Mobile = {
 
   $(id) { return document.getElementById(id); },
 
-  start() {
+  async start() {
+    SessionView.watch(App, true);
+    if (SessionView.leaving) return;
+    ViewPosition.start();
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       this.installEvent = e;
@@ -136,7 +113,6 @@ const Mobile = {
     for (const id of ['m-view', 'm-tips']) {
       this.$(id).addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.hidden = true; });
     }
-    window.addEventListener('hashchange', () => this.onHashChange());
     window.addEventListener('online', () => { this.renderOnline(); this.refresh(); });
     window.addEventListener('offline', () => this.renderOnline());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.refresh(); });
@@ -170,22 +146,44 @@ const Mobile = {
     if (state && typeof state.m === 'number') this.depth = state.m;
     else history.replaceState({ m: 0 }, '');
     this.renderOnline();
+    // У истёкшей сессии не мелькают документы. Вне сети по-прежнему
+    // открываем камеру и сохраняем новые снимки в очереди на устройстве.
+    const profile = App.apiKey && navigator.onLine
+      ? await App.apiJson('/profile', { timeoutMs: 4000 }).catch(() => null) : null;
+    if (SessionView.leaving) return;
     if (window.SfI18n) {
-      window.SfI18n.init('mobile', App.apiKey ? App.apiJson('/profile') : null).then(() => {
+      const language = window.SfI18n.init('mobile', profile).then(() => {
         window.SfI18n.mountPersonalSelect('m-login-lang', { id: 'm-login-lang-select' });
         window.SfI18n.mountPersonalSelect('m-more-lang', { id: 'm-more-lang-select' });
-      });
+      }).catch(() => {});
+      if (navigator.onLine && (!App.apiKey || profile)) await SessionView.briefly(language);
     }
+    if (SessionView.leaving) return;
     if (App.apiKey) {
       this.startUploads();
       this.syncPush();
       window.UiGuard?.armTrap(App.apiKey);
     }
-    this.route();
+    window.addEventListener('hashchange', event => {
+      if (event.newURL === location.href) this.onHashChange();
+    });
+    // У прямой ссылки с QR есть свой результат входа. До него форма с
+    // паролем не нужна. При отказе показываем её сразу с объяснением.
+    try {
+      if (App.apiKey) this.route();
+      else await SessionView.briefly(this.route(), 8000);
+      if (ViewPosition.entry?.restoring) await SessionView.briefly(ViewPosition.entry.restoring);
+    } finally { SessionView.reveal(); }
   },
 
   // ── Навигация ──────────────────────────────────────────────────────────
   route() {
+    if (SessionView.leaving) return;
+    if (!App.apiKey) return this.renderRoute();
+    return ViewPosition.enter(() => this.renderRoute(), null);
+  },
+
+  renderRoute() {
     clearTimeout(this.pollTimer);
     this.revokePhotos();
     this.$('m-photos')?.replaceChildren();
@@ -210,7 +208,7 @@ const Mobile = {
     if (share) return this.takeShared(Number(share[1] || 0));
     if ((m = /^#\/inv\/(\d+)$/.exec(hash))) { this.closeNotifications(`inv-${m[1]}`); return this.showInvoice(Number(m[1])); }
     if ((m = /^#\/list\/(all|attention|ready)$/.exec(hash))) return this.showList(m[1]);
-    this.showHome(hash === '#/camera');
+    return this.showHome(hash === '#/camera');
   },
 
   show(name, scrollY) {
@@ -407,11 +405,17 @@ const Mobile = {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.apiKey) throw new Error(data.error || failureMessage);
       localStorage.setItem('apiKey', data.apiKey);
+      sessionStorage.removeItem('apiKey');
+      localStorage.removeItem('superadminSession');
+      localStorage.removeItem('impersonationProof');
       localStorage.setItem('adminUsername', data.username || body.username);
       if (data.role) localStorage.setItem('adminRole', data.role);
-      if (window.SfI18n && data.locale) window.SfI18n.syncFromUser(data.locale);
       App.apiKey = data.apiKey;
       this.$('m-login-pass').value = '';
+      if (window.SfI18n && data.locale) {
+        await SessionView.briefly(window.SfI18n.syncFromUser(data.locale).catch(() => {}));
+      }
+      if (SessionView.leaving || App.apiKey !== data.apiKey) return;
       this.startUploads();
       // Повторный вход без перезагрузки: догрузить фото этого входа и снова
       // следить за очередью сервера (после 401 её опрос остановился).
@@ -432,6 +436,9 @@ const Mobile = {
 
   signedOut(message) {
     App.apiKey = '';
+    ViewPosition.reset();
+    history.replaceState({ m: this.depth }, '');
+    sessionStorage.removeItem('apiKey');
     ['apiKey', 'adminRole', 'superadminSession', 'impersonationProof'].forEach(k => localStorage.removeItem(k));
     // Данные прежнего входа не должны мелькнуть у следующего.
     clearTimeout(this.pollTimer);
@@ -463,6 +470,10 @@ const Mobile = {
     try { await ShareInbox.clear(); } catch { /* присланных файлов нет */ }
     // Уведомления этого входа телефону больше не нужны (общий телефон).
     await this.dropPush(true);
+    SessionView.sync();
+    if (SessionView.leaving) return;
+    SessionView.leave();
+    sessionStorage.removeItem('apiKey');
     ['apiKey', 'adminRole', 'superadminSession', 'impersonationProof'].forEach(k => localStorage.removeItem(k));
     location.replace('/m/');
   },
@@ -584,7 +595,7 @@ const Mobile = {
   // и открыл #/share?n=N. Забираем их в обычный загрузчик (сжатие, метка входа,
   // повторы) и убираем из ShareInbox, когда они уже в его очереди.
   async takeShared(sentCount) {
-    history.replaceState({ m: this.depth }, '', '#/');   // «Назад» не вернёт к приёму
+    history.replaceState(history.state, '', '#/');   // «Назад» не вернёт к приёму
     this.showHome(false);
     let items = [];
     try { items = await ShareInbox.list(); } catch { /* хранилище недоступно */ }
@@ -651,8 +662,8 @@ const Mobile = {
       btn.focus();
       setTimeout(() => btn.classList.remove('is-flash'), 1600);
     }
-    this.loadHome();
     this.maybeOfferInstall();
+    return this.loadHome();
   },
 
   async loadHome() {
@@ -738,7 +749,7 @@ const Mobile = {
       a.classList.toggle('is-active', active);
       a.setAttribute('aria-selected', String(active));
     });
-    this.loadList(true);
+    return this.loadList(true);
   },
 
   async loadList(reset) {
@@ -815,13 +826,14 @@ const Mobile = {
 
   // ── Накладная ──────────────────────────────────────────────────────────
   showInvoice(id) {
-    if (!this.invoice || this.invoice.id !== id) {
+    const changed = !this.invoice || this.invoice.id !== id;
+    if (changed) {
       this.invoice = { id };
       this.invoiceHtmlShown = null;
       this.$('m-invoice').innerHTML = '<p class="m-empty">Загружаем…</p>';
     }
-    this.show('invoice');
-    this.loadInvoice(id);
+    this.show('invoice', changed ? 0 : undefined);
+    return this.loadInvoice(id);
   },
 
   async loadInvoice(id) {

@@ -17,19 +17,20 @@
   // Уведомления долго рассылали ссылки вида scanflow.ru/#/invoices/704 — то
   // есть на КОРЕНЬ, где лежит лендинг, а не на кабинет (/app.html). Такие
   // сообщения уже разошлись по чатам и почте, и переписать их нельзя.
-  // Поэтому здесь: пришли на лендинг с хеш-маршрутом кабинета — молча
-  // переправляем в кабинет, сохраняя маршрут.
-  //
-  // Только маршруты вида «#/что-то»: якоря лендинга (#try, #pricing) не
-  // трогаем, иначе сломается навигация по самой странице.
-  // replace(), а не assign() — чтобы кнопка «назад» не возвращала сюда же
-  // и не устраивала петлю.
-  (function rescueAppHashRoutes() {
-    var hash = window.location.hash || '';
-    if (/^#\/[A-Za-z0-9]/.test(hash)) {
-      window.location.replace('/app.html' + hash);
-    }
-  })();
+  // Сохраняем только локальный маршрут. Без ключа сразу открываем вход,
+  // без промежуточного перехода в кабинет и обратно. #try и #pricing не трогаем.
+  const savedLogin = history.state?.sfLogin;
+  const targetHash = location.hash || savedLogin?.hash || '';
+  let cabinetHash = /^#\/[a-z0-9]/i.test(targetHash) ? targetHash : '';
+  let directLogin = !!savedLogin || !!cabinetHash || new URLSearchParams(location.search).get('login') === '1';
+  if (directLogin && readApiKey()) {
+    location.replace('/app.html' + cabinetHash);
+    return;
+  }
+  if (cabinetHash && !document.getElementById('login-modal')) {
+    location.replace('/?login=1' + cabinetHash);
+    return;
+  }
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const hasIO = 'IntersectionObserver' in window;
@@ -666,7 +667,8 @@
   // Источник правды — тот же ключ, что читает кабинет; sessionStorage —
   // запасной вариант на время миграции хранилища.
   function readApiKey() {
-    return localStorage.getItem('apiKey') || sessionStorage.getItem('apiKey') || '';
+    try { return localStorage.getItem('apiKey') || sessionStorage.getItem('apiKey') || ''; }
+    catch { return null; }
   }
 
   // Показывает нужный вариант у элементов data-auth-state="in"/"out",
@@ -684,7 +686,7 @@
       el.hidden = !((want === 'in' && authed) || (want === 'out' && !authed));
     });
     const userEl = document.getElementById('auth-cta-username');
-    if (userEl) {
+    if (userEl && authed) {
       userEl.textContent = localStorage.getItem('adminUsername')
         || sessionStorage.getItem('adminUsername')
         || i18nT('landingJs.userFallback', {}, 'пользователь');
@@ -701,6 +703,7 @@
   }
 
   applyAuthState();
+  document.documentElement.classList.remove('sf-known');
 
   // Другая вкладка вошла или вышла — отражаем здесь же.
   window.addEventListener('storage', (e) => {
@@ -760,9 +763,11 @@
   // и присылает письмо. Здесь — проверка адреса, состояние кнопки и экран
   // «письмо отправлено» в модалке.
   function clearOnboardingFlags() {
-    localStorage.removeItem('sf-onboarding-done');
-    localStorage.removeItem('sf-onboarding-sber-skip');
-    localStorage.removeItem('sf-onboarding-1c-ok');
+    try {
+      localStorage.removeItem('sf-onboarding-done');
+      localStorage.removeItem('sf-onboarding-sber-skip');
+      localStorage.removeItem('sf-onboarding-1c-ok');
+    } catch { /* Письмо всё равно отправлено. */ }
   }
 
   document.querySelectorAll('[data-register-form]').forEach((form) => {
@@ -876,7 +881,7 @@
   const ctaLogoutBtn = document.getElementById('auth-cta-logout');
   if (ctaLogoutBtn) {
     ctaLogoutBtn.addEventListener('click', () => {
-      ['apiKey', 'adminUsername', 'adminRole'].forEach((key) => {
+      ['apiKey', 'adminUsername', 'adminRole', 'superadminSession', 'impersonationProof'].forEach((key) => {
         localStorage.removeItem(key);
         sessionStorage.removeItem(key);
       });
@@ -1016,7 +1021,16 @@
   const loginPassword = document.getElementById('login-password');
   const loginSubmit = document.getElementById('login-submit');
   const loginError = document.getElementById('login-error');
+  const storageError = 'Для входа разрешите браузеру сохранять данные сайта ScanFlow и повторите попытку.';
   let lastFocus = null;
+  // Закрытая форма больше не должна входить в аккаунт или менять вкладку,
+  // даже если ответ сервера уже начал приходить.
+  let modalRequests = new AbortController();
+  function cancelModalRequests() {
+    modalRequests.abort();
+    modalRequests = new AbortController();
+  }
+  window.addEventListener('pagehide', cancelModalRequests);
 
   // Вкладки login | register | recover | mail-sent. Верхние табы подсвечиваются
   // только для login/register; recover и mail-sent — режимы внутри модалки.
@@ -1024,7 +1038,13 @@
   function switchModalTab(mode) {
     if (!loginModal) return;
     const target = VALID_VIEWS.includes(mode) ? mode : 'login';
+    if (loginModal.dataset.mode !== target) cancelModalRequests();
     loginModal.setAttribute('data-mode', target);
+    // F5 возвращает к выбранной форме. Адрес почты и поля ввода в историю не пишем.
+    if (directLogin && history.state?.sfLogin && history.state.sfLogin.mode !== target) {
+      history.replaceState({ sfLogin: { hash: cabinetHash, mode: target === 'mail-sent' ? 'login' : target } }, '');
+    }
+    loginModal.querySelector('.login-modal__card').scrollTop = 0;
     loginModal.querySelectorAll('.login-modal__tabs button[role="tab"]').forEach((btn) => {
       btn.setAttribute('aria-selected', btn.dataset.tab === target ? 'true' : 'false');
     });
@@ -1035,10 +1055,11 @@
       const el = document.getElementById(id);
       if (el) { el.hidden = true; el.textContent = ''; }
     });
+    if (target === 'login' && readApiKey() === null) showModalError(loginError, storageError);
     setTimeout(() => {
       const view = loginModal.querySelector(`[data-view="${target}"]`);
       const first = view && view.querySelector('input');
-      if (first && !first.value) first.focus();
+      if (first && !first.value && !view.hidden && loginModal.classList.contains('open')) first.focus({ preventScroll: true });
     }, 50);
   }
 
@@ -1051,23 +1072,26 @@
     loginModal.setAttribute('aria-hidden', 'false');
     document.body.classList.add('login-open');
     switchModalTab(mode || 'login');
-    const savedUser = localStorage.getItem('adminUsername');
+    let savedUser;
+    try { savedUser = localStorage.getItem('adminUsername'); } catch { /* приватный режим */ }
     if (savedUser && loginUsername) loginUsername.value = savedUser;
     setTimeout(() => {
       const target = (loginUsername && !loginUsername.value) ? loginUsername : loginPassword;
-      if (target && (mode || 'login') === 'login') target.focus();
+      if (target && loginModal.dataset.mode === 'login' && loginModal.classList.contains('open')) target.focus({ preventScroll: true });
     }, 50);
-    if (loginError) {
-      loginError.hidden = true;
-      loginError.textContent = '';
-    }
   }
 
   function closeLogin() {
     if (!loginModal) return;
+    cancelModalRequests();
+    if (loginPassword) loginPassword.value = '';
     loginModal.classList.remove('open');
     loginModal.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('login-open');
+    document.documentElement.classList.remove('sf-login-entry');
+    if (directLogin) history.replaceState(null, '');
+    directLogin = false;
+    cabinetHash = '';
     if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus({ preventScroll: true });
   }
 
@@ -1080,24 +1104,22 @@
 
   // Кабинет и тарифы отправляют сюда без ключа с ?login=1 (или
   // ?login=1&mode=register для «Создать аккаунт»). Открываем нужную вкладку
-  // и чистим query, чтобы перезагрузка её не дёргала.
+  // и убираем параметры из адреса. При F5 до входа сохраняем нужный экран
+  // только в текущей записи истории. Закрытие формы очищает и её.
   try {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('login') === '1' && !readApiKey()) {
+    if (directLogin) {
       const reason = params.get('reason');
-      const mode = params.get('mode') === 'register' ? 'register' : 'login';
+      const requested = params.get('mode') || savedLogin?.mode;
+      const mode = ['register', 'recover'].includes(requested) ? requested : 'login';
       params.delete('login');
       params.delete('reason');
       params.delete('mode');
       const qs = params.toString();
-      history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
-      setTimeout(() => {
-        openLogin(mode);
-        if (reason && loginError) {
-          loginError.textContent = reason;
-          loginError.hidden = false;
-        }
-      }, 100);
+      history.replaceState({ sfLogin: { hash: cabinetHash, mode } }, '',
+        window.location.pathname + (qs ? '?' + qs : '') + (cabinetHash ? '' : location.hash));
+      openLogin(mode);
+      if (reason && readApiKey() !== null) showModalError(loginError, reason);
     }
   } catch { /* URL API edge cases, не критично */ }
 
@@ -1143,6 +1165,7 @@
     if (!el) return;
     el.textContent = message;
     el.hidden = !message;
+    if (message) el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }
 
   // Регистрация в модалке — тот же поток, что у форм на странице.
@@ -1158,6 +1181,7 @@
     }
     registerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (registerSubmit.disabled) return;
       const input = document.getElementById('register-email');
       const email = (input.value || '').trim();
       const problem = emailProblem(email);
@@ -1177,13 +1201,16 @@
       const idleLabel = registerSubmit.textContent;
       registerSubmit.textContent = i18nT('landingJs.sendingEmail', {}, 'Отправляем письмо…');
       showModalError(registerError, '');
+      const { signal } = modalRequests;
       try {
         const resp = await fetch('/api/auth/register-email', {
+          signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, pd_consent: true }),
         });
         const data = await resp.json().catch(() => ({}));
+        if (signal.aborted) return;
         if (!resp.ok) {
           showModalError(
             registerError,
@@ -1195,6 +1222,7 @@
         track('register_success', { form: 'modal' });
         showMailSentView(email, 'register');
       } catch (err) {
+        if (signal.aborted) return;
         showModalError(registerError, 'Нет связи с сервером. Проверьте интернет и отправьте ещё раз.');
       } finally {
         registerSubmit.disabled = false;
@@ -1211,6 +1239,7 @@
   if (recoverForm) {
     recoverForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (recoverSubmit.disabled) return;
       const input = document.getElementById('recover-email');
       const email = (input.value || '').trim();
       const problem = emailProblem(email);
@@ -1223,8 +1252,10 @@
       const idleLabel = recoverSubmit.textContent;
       recoverSubmit.textContent = i18nT('landingJs.sending', {}, 'Отправляем…');
       showModalError(recoverError, '');
+      const { signal } = modalRequests;
       try {
         const resp = await fetch('/api/auth/recover', {
+          signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email }),
@@ -1235,11 +1266,13 @@
         }
         if (resp.status === 400) {
           const data = await resp.json().catch(() => ({}));
+          if (signal.aborted) return;
           showModalError(recoverError, data.error || i18nT('landingJs.emailInvalid', {}, 'Проверьте формат email.'));
           return;
         }
         showMailSentView(email, 'recover');
       } catch (err) {
+        if (signal.aborted) return;
         showModalError(recoverError, 'Нет связи с сервером. Проверьте интернет и отправьте ещё раз.');
       } finally {
         recoverSubmit.disabled = false;
@@ -1262,8 +1295,21 @@
   }
 
   if (loginForm) {
+    const submitLabel = loginSubmit.textContent;
+    const resetSubmit = () => {
+      loginSubmit.disabled = false;
+      loginSubmit.textContent = submitLabel;
+    };
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      applyAuthState();
+      resetSubmit();
+      if (readApiKey() && loginModal.classList.contains('open')) closeLogin();
+    });
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (loginSubmit.disabled) return;
+      if (readApiKey() === null) return showModalError(loginError, storageError);
       const username = (loginUsername.value || '').trim();
       const password = loginPassword.value || '';
       if (!username || !password) {
@@ -1276,13 +1322,17 @@
       loginSubmit.disabled = true;
       loginSubmit.textContent = 'Проверяем…';
       showModalError(loginError, '');
+      let leaving = false;
+      const { signal } = modalRequests;
       try {
         const resp = await fetch('/api/auth/login', {
+          signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password }),
         });
         const data = await resp.json().catch(() => ({}));
+        if (signal.aborted) return;
         if (resp.status === 401) {
           showModalError(loginError, data.error || 'Неверный логин или пароль.');
           return;
@@ -1292,17 +1342,22 @@
           return;
         }
         localStorage.setItem('apiKey', data.apiKey);
+        sessionStorage.removeItem('apiKey');
         localStorage.setItem('adminUsername', data.username || username);
         localStorage.removeItem('superadminSession');
+        localStorage.removeItem('impersonationProof');
         localStorage.setItem('adminRole', data.role || 'user');
-        applyAuthState();
         track('login_success');
-        window.location.href = '/app.html';
+        loginPassword.value = '';
+        if (directLogin) location.replace('/app.html' + cabinetHash);
+        else location.assign('/app.html');
+        leaving = true;
       } catch (err) {
-        showModalError(loginError, 'Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
+        if (signal.aborted) return;
+        showModalError(loginError, err.name === 'SecurityError' || err.name === 'QuotaExceededError'
+          ? storageError : 'Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.');
       } finally {
-        loginSubmit.disabled = false;
-        loginSubmit.textContent = 'Войти';
+        if (!leaving) resetSubmit();
       }
     });
   }

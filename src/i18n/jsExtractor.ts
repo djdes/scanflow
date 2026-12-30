@@ -11,6 +11,7 @@ const MOBILE_JS_FILES = new Set([
   'upload.js',
   'recognition-queue.js',
   'ui-guard.js',
+  'session-view.js',
 ]);
 
 /** Файлы, которые не нужно сканировать (сторонние библиотеки, сам рантайм i18n и редактор переводов). */
